@@ -1,0 +1,7 @@
+{
+  "name": "@airlock/chain-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test:chain": "node --test tests/airlock.test.mjs" },
+  "dependencies": { "@airlock/shared": "workspace:*", "@solana/web3.js": "^1.98.0" }
+}
