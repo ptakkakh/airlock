@@ -8,6 +8,9 @@ const config: NextConfig = {
   devIndicators: false,
   // the transfer screens used to live under flight-themed paths; old links (Telegram, bookmarks) still open
   async redirects() {
+    if (process.env.NEXT_PUBLIC_SHOWCASE === "1") {
+      return ["/app/:path*", "/arrivals/:path*"].map(source => ({ source, destination: "/", permanent: false }));
+    }
     return [
       { source: "/app/flights", destination: "/app/transfers", permanent: false },
       { source: "/app/flight/:id", destination: "/app/transfer/:id", permanent: false },

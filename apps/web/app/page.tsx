@@ -1,5 +1,7 @@
 "use client";
 
+import NextImage from "next/image";
+import demo from "../../../docs/images/demo.webp";
 import { MotionDialog, Scene, changeStep } from "@/components/Motion";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { preload } from "react-dom";
@@ -89,6 +91,23 @@ function Decisions() {
   </>;
 }
 
+const showcase = process.env.NEXT_PUBLIC_SHOWCASE === "1";
+
+function DemoButton() {
+  const { t } = useT();
+  const [playing, setPlaying] = useState(false);
+  return <>
+    <button className={s.connect} onClick={() => setPlaying(true)}>
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden><path fill="currentColor" d="M5 2 18 10 5 18Z" /></svg>
+      {t("watchDemo")}
+    </button>
+    <MotionDialog open={playing} onDismiss={() => setPlaying(false)} panelClass={s.movie} label={t("watchDemo")}>
+      <header><span>{t("demoCaption")}</span><button aria-label={t("tourClose")} onClick={() => setPlaying(false)}>×</button></header>
+      {playing && <NextImage src={demo} alt={t("demoCaption")} unoptimized loading="eager" />}
+    </MotionDialog>
+  </>;
+}
+
 export default function Landing() {
   const { t, lang } = useT();
   const pl = lang === "pl";
@@ -107,7 +126,7 @@ export default function Landing() {
   const loading = !ready && !open && !active;
 
   useEffect(() => {
-    if (new URLSearchParams(location.search).get("connect") === "1") setOpen(true);
+    if (!showcase && new URLSearchParams(location.search).get("connect") === "1") setOpen(true);
   }, []);
   useEffect(() => {
     if (open && publicKey) {
@@ -134,11 +153,11 @@ export default function Landing() {
           <h1>{pl ? <>Ty wysyłasz.<br/>Ja sprawdzam<br/>odbiorcę.</> : <>You hit send.<br/>I check who<br/>gets paid.</>}</h1>
           <p>{pl ? "Jestem Airlock. Sprawdzam historię portfela w CoinGecko. Jeśli wykryję podejrzany schemat, mogę zwrócić Ci USDC." : "I’m Airlock. I check the wallet’s history with CoinGecko and can return your USDC if I spot a suspicious pattern."}</p>
           <div className={s.actions}>
-            <button className={s.connect} disabled={active}
+            {showcase ? <DemoButton /> : <button className={s.connect} disabled={active}
               onPointerEnter={() => router.prefetch("/app")} onFocus={() => router.prefetch("/app")}
               onClick={() => { if (publicKey) enter(); else { router.prefetch("/app"); setOpen(true); } }}>
               <Wallet size={22} />{publicKey ? t("boarding") : t("connect")}
-            </button>
+            </button>}
             <Decisions />
           </div>
         </div>
