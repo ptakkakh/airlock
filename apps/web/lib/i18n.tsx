@@ -1,0 +1,206 @@
+"use client";
+
+import { CLUSTER } from "./config";
+import { formats } from "./format";
+import { sound, subscribeSound, soundEnabled, toggleSound } from "@/lib/sound";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import s from "@/app/landing.module.css";
+import { VOCAB, type Lang } from "@airlock/shared/copy";
+
+const UI = {
+  en: {
+    description: "Airlock checks the recipient while your USDC transfer waits on Solana.",
+    help: "How it works", tourClose: "Close", tourDone: "Done",
+    tourBalanceT: "Your wallet", tourBalanceB: "The same USDC you see in Phantom. There is no separate balance to top up.",
+    tourSendT: "Send with a wait", tourSendB: "One signature. The USDC waits on Solana while I check the recipient's history with CoinGecko data.",
+    tourActivityT: "Every transfer", tourActivityB: "Until a protected transfer arrives, you can cancel it. Phantom transfers show up too, marked as unprotected.",
+    tourPolicyT: "Your limits", tourPolicyB: "Saved on Solana. I can deliver sooner or hold longer, but never send the money anywhere else.",
+    tourRadarT: "Live check", tourRadarB: "Watch me decide on real recipients from the last day. No money moves.",
+    sourceText: "Original text (English)", checkPassed: "Check passed", checkFailed: "Check failed", powered: "Powered by",
+    cancelledSignature: "Signature cancelled.",
+    walletMissing: "Connect your wallet first.",
+    networkMismatch: "Check the network in your wallet. Switch to {network} and try again.",
+    expired: "The transaction didn’t reach {network}. Check the network and sign again within a minute.",
+    failed: "Couldn’t complete this action. Check the current status before trying again.",
+    rpcUnavailable: "Couldn’t reach the service. Check your connection.",
+    tooMany: "Too many requests. Try again later.",
+    insufficientSol: "Not enough SOL to pay the network fee.",
+    noSign: "This wallet can’t sign messages.",
+    modelSaved: "Saved. The next check will use these settings.",
+    badKey: "Check your OpenRouter key.",
+    badModel: "Check your OpenRouter model ID.",
+    BadSettings: "Check the protection limits.",
+    ZeroAmount: "Enter an amount above zero.",
+    BadKind: "Choose a recipient type.",
+    InsufficientFunds: "Insufficient funds.",
+    MintNotAllowed: "This token is not supported.",
+    BadRecipient: "Check the recipient address.",
+    WindowClosed: "The protection period has ended.",
+    SelfWithdrawal: "This action is unavailable for withdrawals to yourself.",
+    BadTs: "The delivery time is invalid.",
+    NoEvidence: "Supporting evidence is missing.",
+    Unauthorized: "This wallet is not authorized for this action.",
+    NotAPerson: "This action is only available for transfers to individuals.",
+    TooEarly: "It’s too early for this action.",
+    Overflow: "The value is outside the supported range.",
+    deleteDigit: "Delete digit", transaction: "Transaction", requests: "Requests", requesting: "Requesting test USDC…",
+    departed: "Sent", landsIn: "Arrives in", landed: "Arrived", connect: "Connect wallet", disconnect: "Disconnect",
+    balanceIn: "protected", flights: "Transfers", noFlights: "No transfers yet.", history: "History",
+    amount: "Amount", next: "Continue", recipient: "Recipient", address: "Solana address", label: "Name (optional)",
+    labelPh: "e.g. Mom, Brother, Landlord", whoIsIt: "Who are you paying?", review: "Review",
+    from: "From", to: "To", windowRange: "Protection time", tower: "Agent", earlyIfHonest: "shorter if the data shows an ordinary history",
+    signTakeoff: "Sign and send", signing: "Waiting for your signature…", tookOff: "On the way", sentNote: "The agent is checking the recipient now. Until it arrives, you can cancel it with one tap.", viewFlight: "Follow the transfer",
+    noVault: "Protection is not on yet", noVaultSub: "Choose once the shortest and longest time a send to a stranger may wait before it arrives.",
+    createVault: "Turn on protection", refuelAmount: "How much USDC to move into your protected balance?", refuelGo: "Add",
+    insufficient: "Not enough USDC in your wallet", insufficientParked: "That is more than came back to Airlock", walletBal: "Wallet", walletBalance: "Wallet balance", onTheWay: "On the way", parked: "Back in Airlock:", moveToWallet: "Move to wallet", sendProtected: "Send protected", faucetDone: "Test USDC is on its way to your wallet.", availableToSend: "Available", fromWalletNote: "The money comes from your wallet in the same signature.", liveTower: "Agent is online", workerOff: "Agent offline — the send still waits the full protection time and can be cancelled.", onChain: "On Solana", onChainSub: "Every step is a public transaction", agentSteps: "All agent steps",
+    evidence: "Evidence", onchain: "On-chain hash", openSolscan: "Open in Solscan", copyLink: "Copy status link", copied: "Copied",
+    recipientView: "This page is for the recipient — no wallet needed.", willLand: "Arrives at", nothingToDo: "Nothing to do: it arrives as USDC automatically.",
+    landedAt: "Arrived at", returnedAt: "Returned to the sender", flightNo: "Transfer", status: "Status", amountCol: "Amount",
+    settings: "Limits", agentKey: "Agent key", guardKey: "Telegram cancel key", revoke: "Revoke now", revoked: "Revoked",
+    linkTelegram: "Link Telegram", linkTelegramSub: "Get alerts on your phone and cancel a send with one tap.",
+    seconds: "s", minutes: "min", hours: "h", days: "d", demoNote: "Test network. The USDC here isn’t real.", turnBackConfirm: "Cancel this send? The money goes back to Airlock, and you can move it to your wallet.",
+    radarEmpty: "No recipients sampled yet.", recipients: "recipients", early: "Arrives early", halfW: "Shorter wait", full: "Full time", wouldReturn: "Would be returned",
+    fullWindowNote: "Withdrawals to yourself always take the longest time.", landingNote: "arrives", person: "Person", business: "Business",
+    back: "Back", maxBtn: "Max", tabHome: "Balance", enter: "Open", hello: "Hello", gateTitle: "Connect your wallet", gateCancel: "you can still cancel", gateFine: "One wallet is one account, with its own limits.",
+    contactLabel: "Known address of this person (optional)", contactPh: "Their earlier address, if you have one", notFound: "Transfer not found.", testUsdc: "Get test USDC", burner: "Test wallet (local)", fixedNote: "Limits are fixed on-chain. To change them, set up protection again with a new wallet.", guardNote: "It can only send a transfer back to Airlock. A stolen bot can at most give you your money back.", agentCol: "Agent", detected: "Detected", local: "Local", install: "Install", openBot: "Open the bot", cancelHint: "You came here to cancel this transfer. Tap Cancel and sign. The money comes back to Airlock, and you can move it to your wallet.",
+  },
+  pl: {
+    description: "Airlock sprawdza odbiorcę, gdy przelew USDC czeka na doręczenie w sieci Solana.",
+    help: "Jak to działa", tourClose: "Zamknij", tourDone: "Gotowe",
+    tourBalanceT: "Twój portfel", tourBalanceB: "To samo USDC, które widzisz w Phantomie. Nie ma osobnego salda do zasilania.",
+    tourSendT: "Przelew z czekaniem", tourSendB: "Jeden podpis. USDC czeka na Solanie, a ja sprawdzam historię odbiorcy na danych CoinGecko.",
+    tourActivityT: "Każdy przelew", tourActivityB: "Dopóki przelew z ochroną nie dotrze, możesz go cofnąć. Przelewy z Phantoma też tu są, oznaczone jako bez ochrony.",
+    tourPolicyT: "Twoje limity", tourPolicyB: "Zapisane na Solanie. Mogę doręczyć szybciej albo trzymać dłużej, ale nigdy nie wyślę pieniędzy nigdzie indziej.",
+    tourRadarT: "Live check", tourRadarB: "Zobacz, jak decyduję o prawdziwych odbiorcach z ostatniej doby. Pieniądze się nie ruszają.",
+    sourceText: "Tekst źródłowy po angielsku", checkPassed: "Warunek spełniony", checkFailed: "Warunek niespełniony", powered: "Dane dostarcza",
+    cancelledSignature: "Anulowano podpis.",
+    walletMissing: "Najpierw połącz portfel.",
+    networkMismatch: "Sprawdź sieć w portfelu. Przełącz na {network} i spróbuj ponownie.",
+    expired: "Transakcja nie dotarła do sieci {network}. Sprawdź sieć i podpisz ponownie w ciągu minuty.",
+    failed: "Nie udało się dokończyć operacji. Przed kolejną próbą sprawdź jej status.",
+    rpcUnavailable: "Nie udało się połączyć z usługą. Sprawdź połączenie.",
+    tooMany: "Zbyt wiele zapytań. Spróbuj ponownie później.",
+    insufficientSol: "Za mało SOL na opłatę sieciową.",
+    noSign: "Ten portfel nie obsługuje podpisywania wiadomości.",
+    modelSaved: "Zapisano. Przy następnym sprawdzeniu agent użyje tych ustawień.",
+    badKey: "Sprawdź klucz OpenRouter.",
+    badModel: "Sprawdź identyfikator modelu OpenRouter.",
+    BadSettings: "Sprawdź limity ochrony.",
+    ZeroAmount: "Podaj kwotę większą od zera.",
+    BadKind: "Wybierz typ odbiorcy.",
+    InsufficientFunds: "Za mało środków.",
+    MintNotAllowed: "Ten token nie jest obsługiwany.",
+    BadRecipient: "Sprawdź adres odbiorcy.",
+    WindowClosed: "Czas ochrony dobiegł końca.",
+    SelfWithdrawal: "Ta operacja jest niedostępna przy wypłacie na własny adres.",
+    BadTs: "Nieprawidłowy czas doręczenia.",
+    NoEvidence: "Brakuje danych uzasadniających decyzję.",
+    Unauthorized: "Ten portfel nie ma uprawnień do tej operacji.",
+    NotAPerson: "Ta operacja jest dostępna tylko przy przelewach do osób prywatnych.",
+    TooEarly: "Na tę operację jest jeszcze za wcześnie.",
+    Overflow: "Wartość wykracza poza obsługiwany zakres.",
+    deleteDigit: "Usuń cyfrę", transaction: "Transakcja", requests: "Zapytania", requesting: "Pobieram testowe USDC…",
+    departed: "Wysłano", landsIn: "Dotrze za", landed: "Dotarł", connect: "Połącz portfel", disconnect: "Rozłącz",
+    balanceIn: "chronione", flights: "Przelewy", noFlights: "Jeszcze żadnych przelewów.", history: "Historia",
+    amount: "Kwota", next: "Dalej", recipient: "Odbiorca", address: "Adres Solana", label: "Nazwa (opcjonalnie)",
+    labelPh: "np. Mama, Brat, Wynajmujący", whoIsIt: "Komu płacisz?", review: "Podsumowanie",
+    from: "Od", to: "Do", windowRange: "Czas ochrony", tower: "Agent", earlyIfHonest: "krócej, jeśli dane pokażą zwyczajną historię",
+    signTakeoff: "Podpisz i wyślij", signing: "Czekam na podpis…", tookOff: "W drodze", sentNote: "Agent właśnie sprawdza odbiorcę. Dopóki przelew nie dotrze, cofniesz go jednym stuknięciem.", viewFlight: "Śledź przelew",
+    noVault: "Ochrona nie jest jeszcze włączona", noVaultSub: "Wybierz raz najkrótszy i najdłuższy czas, przez jaki przelew do obcej osoby czeka, zanim dotrze.",
+    createVault: "Włącz ochronę", refuelAmount: "Ile USDC przenieść do chronionego salda?", refuelGo: "Wpłać",
+    insufficient: "Za mało USDC w portfelu", insufficientParked: "To więcej, niż wróciło do Airlock", walletBal: "Portfel", walletBalance: "Saldo portfela", onTheWay: "W drodze", parked: "Wróciło do Airlock:", moveToWallet: "Przenieś do portfela", sendProtected: "Wyślij z ochroną", faucetDone: "Testowe USDC są w drodze do portfela.", availableToSend: "Dostępne", fromWalletNote: "Pieniądze pobiorę z portfela w tym samym podpisie.", liveTower: "Agent działa", workerOff: "Agent offline — przelew i tak czeka pełny czas ochrony i można go cofnąć.", onChain: "Na Solanie", onChainSub: "Każdy krok to publiczna transakcja", agentSteps: "Wszystkie kroki agenta",
+    evidence: "Dowody", onchain: "Hash na łańcuchu", openSolscan: "Otwórz w Solscan", copyLink: "Kopiuj link do statusu", copied: "Skopiowano",
+    recipientView: "Ta strona jest dla odbiorcy — portfel niepotrzebny.", willLand: "Dotrze o", nothingToDo: "Nic nie musisz robić: dotrze jako USDC automatycznie.",
+    landedAt: "Dotarł o", returnedAt: "Wrócił do nadawcy", flightNo: "Przelew", status: "Status", amountCol: "Kwota",
+    settings: "Limity", agentKey: "Klucz agenta", guardKey: "Klucz anulowania z Telegrama", revoke: "Odwołaj teraz", revoked: "Odwołany",
+    linkTelegram: "Połącz Telegram", linkTelegramSub: "Powiadomienia na telefonie i cofanie przelewu jednym stuknięciem.",
+    seconds: "s", minutes: "min", hours: "h", days: "d", demoNote: "Sieć testowa. USDC nie są tu prawdziwe.", turnBackConfirm: "Cofnąć ten przelew? Pieniądze wrócą do Airlock, skąd przeniesiesz je do portfela.",
+    radarEmpty: "Jeszcze nie sprawdzono żadnych odbiorców.", recipients: "odbiorców", early: "Dotrze wcześniej", halfW: "Krótsze oczekiwanie", full: "Pełny czas", wouldReturn: "Wróciłby do nadawcy",
+    fullWindowNote: "Wypłata do siebie zawsze czeka najdłużej.", landingNote: "dotrze", person: "Osoba", business: "Firma",
+    back: "Wstecz", maxBtn: "Maks", tabHome: "Saldo", enter: "Otwórz", hello: "Cześć", gateTitle: "Połącz portfel", gateCancel: "wciąż możesz cofnąć", gateFine: "Jeden portfel to jedno konto, z własnymi limitami.",
+    contactLabel: "Znany adres tej osoby (opcjonalnie)", contactPh: "Jej wcześniejszy adres, jeśli go masz", notFound: "Nie znaleziono przelewu.", testUsdc: "Pobierz testowe USDC", burner: "Portfel testowy (lokalny)", fixedNote: "Limity są zapisane na łańcuchu. Żeby je zmienić, włącz ochronę od nowa z nowym portfelem.", guardNote: "Może tylko cofnąć przelew do Airlock. Skradziony bot najwyżej odda Ci pieniądze.", agentCol: "Agent", detected: "Wykryty", local: "Lokalny", install: "Zainstaluj", openBot: "Otwórz bota", cancelHint: "Chcesz cofnąć ten przelew. Stuknij „Cofnij” i podpisz. Pieniądze wrócą do Airlock, skąd przeniesiesz je do portfela.",
+  },
+} as const;
+
+type Keys<C extends Record<Lang, object>> = keyof C["en"] | keyof C["pl"];
+export type Key = Keys<typeof UI> | Keys<typeof VOCAB>;
+
+// Each language must supply every key, including keys first added in Polish.
+const ui: Record<Lang, Record<Keys<typeof UI>, string>> = UI;
+const vocabulary: Record<Lang, Record<Keys<typeof VOCAB>, string>> = VOCAB;
+const messages: Record<Lang, Record<Key, string>> = {
+  en: { ...vocabulary.en, ...ui.en },
+  pl: { ...vocabulary.pl, ...ui.pl },
+};
+
+const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (k: Key) => string }>({
+  lang: "en",
+  setLang: () => {},
+  t: (k) => messages.en[k],
+});
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Lang>("en");
+  useEffect(() => {
+    const saved = localStorage.getItem("airlock.lang") === "pl" ? "pl" : "en";
+    setLangState(saved);
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.querySelector('meta[name="description"]')?.setAttribute("content", messages[lang].description);
+  }, [lang]);
+  const setLang = (l: Lang) => {
+    localStorage.setItem("airlock.lang", l);
+    setLangState(l);
+  };
+  const network = CLUSTER === "mainnet-beta" ? "Solana Mainnet" : CLUSTER === "devnet" ? "Solana Devnet" : "Localnet";
+  const t = (k: Key) => messages[lang][k].replace("{network}", network);
+  return <Ctx.Provider value={{ lang, setLang, t }}>{children}</Ctx.Provider>;
+}
+
+export function useT() {
+  const context = useContext(Ctx);
+  return { ...context, ...formats[context.lang] };
+}
+
+/** Sound, (in the app) help, and language share one pill. */
+export function LangToggle({ onHelp }: { onHelp?: () => void } = {}) {
+  const { lang, setLang } = useT();
+  const pl = lang === "pl";
+  const audible = useSyncExternalStore(subscribeSound, soundEnabled, () => true);
+  const title = pl ? (audible ? "Wycisz dźwięki" : "Włącz dźwięki") : (audible ? "Mute sounds" : "Enable sounds");
+  return (
+    <div className={`preferences ${s.flags}`}>
+      <button type="button" className="sound-toggle" onClick={toggleSound}
+        title={title} aria-label={pl ? "Dźwięki" : "Sounds"} aria-pressed={audible}>
+        <svg aria-hidden width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 9h4l5-4v14l-5-4H3z"/>
+          {audible ? <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.3 9.3 0 0 1 0 13"/> : <path d="m16 10 5 5m0-5-5 5"/>}
+        </svg>
+      </button>
+      {onHelp && (
+        <button type="button" className="help-toggle" onClick={onHelp} title={pl ? "Jak to działa" : "How it works"} aria-label={pl ? "Jak to działa" : "How it works"}>
+          {/* symmetric about x=12: the hook spans 9–15, the dot sits on the same axis */}
+          <svg aria-hidden width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 9.2a3 3 0 0 1 6 .3c0 2-3 2.6-3 4.5"/><path d="M12 17.6h.01" strokeWidth="2.6"/>
+          </svg>
+        </button>
+      )}
+      <span className={s.divider} aria-hidden/>
+      <div className={s.langs} role="group" aria-label={pl ? "Język" : "Language"}>
+          <button title="Polski" aria-label="Polski" aria-pressed={pl} onClick={() => { if (!pl) sound("select"); setLang("pl"); }}>
+            <svg aria-hidden viewBox="0 0 26 17"><path fill="white" d="M0 0h26v17H0z"/><path fill="#dc143c" d="M0 8.5h26V17H0z"/></svg>
+          </button>
+          <button title="English" aria-label="English" aria-pressed={!pl} onClick={() => { if (pl) sound("select"); setLang("en"); }}>
+            <svg aria-hidden viewBox="0 0 60 30" preserveAspectRatio="xMidYMid slice">
+              <path fill="#012169" d="M0 0h60v30H0z"/>
+              <path stroke="white" strokeWidth="6" d="M0 0l60 30M0 30 60 0"/>
+              <path fill="#c8102e" d="M0 0v2.24L25.5 15H30zm60 30v-2.24L34.5 15H30zM0 30h4.47L30 17.24V15zM60 0h-4.47L30 12.76V15z"/>
+              <path stroke="white" strokeWidth="10" d="M30 0v30M0 15h60"/>
+              <path stroke="#c8102e" strokeWidth="6" d="M30 0v30M0 15h60"/>
+            </svg>
+          </button>
+        </div>
+    </div>
+  );
+}
