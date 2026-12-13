@@ -1,0 +1,206 @@
+"use client";
+
+import { conditionText, radioText, reportAdvice, reportTitle, txText } from "@/lib/agentCopy";
+import { sound } from "@/lib/sound";
+import { Reveal } from "@/components/Motion";
+import { use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { PublicKey } from "@solana/web3.js";
+import { decodePending, toHex, type FlightDto, type RadioLine } from "@airlock/shared";
+import { TopBar } from "@/components/Shell";
+import { FlightPath } from "@/components/FlightPath";
+import { StatusChip } from "@/components/FlightItem";
+import { Attribution } from "@/components/Brand";
+import { Check, External, Refresh, Return } from "@/components/icons";
+import { api } from "@/lib/api";
+import { explainError, useAirlockActions } from "@/lib/chain";
+import { Skeleton } from "@/components/Skeleton";
+import { useT, type Key } from "@/lib/i18n";
+import { flightNo, short } from "@/lib/format";
+import { solscanAccount, solscanTx, WORKER_URL } from "@/lib/config";
+import { haptic } from "@/lib/telegram";
+
+export default function FlightPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const { t, clock, usd, lang } = useT();
+  const { connection } = useConnection();
+  const { publicKey } = useWallet();
+  const actions = useAirlockActions();
+  const [f, setF] = useState<FlightDto | null>(null);
+  const [radio, setRadio] = useState<RadioLine[]>([]);
+  const [online, setOnline] = useState(true);
+  const [busy, setBusy] = useState<null | "back" | "recheck">(null);
+  const [msg, setMsg] = useState<Key | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setF(await api.flight(id));
+      setOnline(true);
+    } catch {
+      setOnline(false);
+      const info = await connection.getAccountInfo(new PublicKey(id)).catch(() => null);
+      if (info) {
+        const p = decodePending(info.data);
+        setF({
+          pending: id, vault: p.vault.toBase58(), owner: p.owner.toBase58(), recipient: p.recipientOwner.toBase58(), mint: p.mint.toBase58(),
+          amount: Number(p.amount) / 1e6, nonce: Number(p.nonce), createdTs: p.createdTs, floorTs: p.floorTs, maxTs: p.maxTs, releaseTs: p.releaseTs,
+          isSelf: p.isSelf, kind: p.kind, status: "in_air", decision: null, evidenceHash: p.evidenceHash.some((b) => b) ? toHex(p.evidenceHash) : null,
+          card: null, label: null, lastTx: null, updatedAt: p.createdTs,
+        });
+      }
+    }
+  }, [connection, id]);
+
+  useEffect(() => {
+    load();
+    const iv = setInterval(load, 5000);
+    api.radio(id).then(setRadio).catch(() => {});
+    const stop = api.radioStream(id, (l) => setRadio((r) => (r.some((x) => x.ts === l.ts && x.text === l.text) ? r : [...r, l])));
+    return () => { clearInterval(iv); stop(); };
+  }, [id, load]);
+
+  if (!f) return (<><TopBar title={flightNo(id)} back="/app" /><Skeleton kind="panel" rows={3} /></>);
+
+  const isOwner = publicKey?.toBase58() === f.owner;
+  // opened from the Telegram "Cancel transfer" button: point at the one action, the owner still signs
+  const wantCancel = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("cancel") === "1";
+  const circling = f.decision === "extend_max" || f.decision === "refund_pending";
+  const chainLines = radio.filter((l) => l.kind === "tx");
+  const logLines = radio.filter((l) => l.kind !== "tx");
+
+  return (
+    <>
+      <TopBar title={flightNo(f.pending)} back="/app" />
+
+      <section className="card transfer-overview">
+        <div className="row between" style={{ marginBottom: 4 }}>
+          <span className="muted" style={{ fontSize: 13 }}>{f.label ? `${f.label} · ` : ""}<span className="mono">{short(f.recipient)}</span></span>
+          <StatusChip f={f} />
+        </div>
+        <div className="row between" style={{ alignItems: "baseline", marginBottom: 18 }}>
+          <div className="transfer-total num">{usd(f.amount)} <small>USDC</small></div>
+          <span className="chip chip--plain">{f.isSelf ? t("withdraw") : f.kind === 0 ? t("person") : t("business")}</span>
+        </div>
+        <FlightPath {...f} circling={circling} />
+        {f.status === "in_air" && isOwner && (
+          <>
+          <Reveal>{wantCancel && <div className="note" style={{ marginTop: 16 }}>{t("cancelHint")}</div>}</Reveal>
+          <div className="row transfer-actions" style={{ marginTop: wantCancel ? 10 : 18, gap: 10 }}>
+            <button className={`btn btn--danger grow${wantCancel ? " btn--focus" : ""}`} disabled={busy !== null}
+              onClick={async () => {
+                if (!confirm(t("turnBackConfirm"))) return;
+                setBusy("back"); setMsg(null);
+                try { await actions.turnBack(f); haptic("warning"); sound("return"); await load(); setMsg("returned"); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); }
+              }}>
+              <Return /> {t("turnBack")}
+            </button>
+            {online && (
+              <button className="btn btn--soft" disabled={busy !== null}
+                onClick={async () => { setBusy("recheck"); try { await api.recheck(f.pending); haptic("light"); sound("select"); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); } }}>
+                <Refresh /> {busy === "recheck" ? "…" : t("recheck")}
+              </button>
+            )}
+          </div>
+          </>
+        )}
+        <Reveal>{msg && <div className="note" style={{ marginTop: 12 }}>{t(msg)}</div>}</Reveal>
+      </section>
+
+      <Reveal>{!online && <div className="trust" style={{ marginTop: 12 }}>{t("workerOff")}</div>}</Reveal>
+
+      {/* Every section folds. Its heading carries a one-line answer, so a closed screen still reads:
+          why this time, what happened on Solana, the agent's raw steps, the proof. */}
+      <div className="folds">
+        {f.card && (
+          <Fold title={t("report")} hint={reportTitle(f.card.headline, f.decision, lang)} keepHint>
+            {f.card.lines.map((l, i) => (
+              <div key={i} className="report__line">
+                <span className={`report__tick ${l.pass ? "ok" : "no"}`}>{l.pass ? <Check size={13} /> : "–"}</span>
+                <div>{tidyNumbers(conditionText(l.text, lang) ?? (l.pass ? t("checkPassed") : t("checkFailed")))}</div>
+              </div>
+            ))}
+            <div className="trust" style={{ marginTop: 12 }}>{reportAdvice(f.card.advice, f.decision, lang)}</div>
+            {lang === "pl" && <details className="source-text">
+              <summary>{t("sourceText")}</summary>
+              <div lang="en">{f.card.headline}{f.card.lines.map((l,i) => <p key={i}>{l.text}</p>)}{f.card.advice}</div>
+            </details>}
+          </Fold>
+        )}
+
+        {chainLines.length > 0 && (
+          <Fold title={t("onChain")} hint={txText(chainLines[chainLines.length - 1], lang, clock)} count={chainLines.length}>
+            <div className="chain-list">
+              {chainLines.map((l, i) => (
+                <div key={i} className="chain-list__row">
+                  <span>{txText(l, lang, clock)}</span>
+                  <time className="num">{clock(l.ts)}</time>
+                  {l.meta?.sig ? <a className="chain-list__link" href={solscanTx(String(l.meta.sig))} target="_blank" rel="noreferrer">Solscan <External /></a> : <span />}
+                </div>
+              ))}
+            </div>
+            <p className="fold__note">{t("onChainSub")}</p>
+          </Fold>
+        )}
+
+        <Fold title={f.card ? t("agentSteps") : t("radio")} hint={online && f.status === "in_air" ? t("liveTower") : undefined} count={logLines.length}>
+          {logLines.length ? (
+            <div className="radio">
+              {logLines.map((l, i) => (
+                <div key={i} className={`radio__line is-${l.kind}`}><time className="num">{clock(l.ts)}</time><span>{radioText(l, lang)}</span></div>
+              ))}
+            </div>
+          ) : <div className="muted" style={{ fontSize: 14 }}>{t("radioSub")}</div>}
+          {lang === "pl" && logLines.length > 0 && <details className="source-text">
+            <summary>{t("sourceText")}</summary>
+            <div lang="en">{radio.map((line,i) => <p key={i}>{clock(line.ts)} · {line.text}</p>)}</div>
+          </details>}
+        </Fold>
+
+        <Fold title={t("blackBox")} hint={t("blackBoxSub")} keepHint>
+          <div className="stack blackbox">
+            <dl className="kv">
+              <dt>{t("flightNo")}</dt><dd><a className="mono" href={solscanAccount(f.pending)} target="_blank" rel="noreferrer">{short(f.pending, 6)} <External /></a></dd>
+              {f.lastTx && (<><dt>{t("transaction")}</dt><dd><a className="mono" href={solscanTx(f.lastTx)} target="_blank" rel="noreferrer">{short(f.lastTx, 6)} <External /></a></dd></>)}
+            </dl>
+            {f.evidenceHash ? (
+              <>
+                <div className="muted" style={{ fontSize: 12 }}>{t("onchain")}</div>
+                <a className="hash" href={`${WORKER_URL}/evidence/${f.evidenceHash}.json`} target="_blank" rel="noreferrer">{f.evidenceHash}</a>
+              </>
+            ) : <div className="muted" style={{ fontSize: 13 }}>—</div>}
+          </div>
+        </Fold>
+      </div>
+
+      {/* CoinGecko attribution stays visible whatever is folded */}
+      {f.card
+        ? <Attribution>{f.card.sources.coingeckoCalls} × CoinGecko · {f.card.sources.rpcCalls} × Solana RPC</Attribution>
+        : radio.some((l) => l.kind === "call") && <Attribution />}
+
+      <button className="btn btn--ghost btn--sm" style={{ marginTop: 18 }} onClick={async () => { await navigator.clipboard.writeText(`${location.origin}/arrivals/${f.pending}`); sound("select"); setMsg("copied"); }}>
+        {t("copyLink")}
+      </button>
+    </>
+  );
+}
+
+/** The agent writes raw figures ("balance $0.945477162552407"); show at most two decimals. */
+const tidyNumbers = (text: string) => text.replace(/(\d+)([.,])(\d{3,})/g, (_, i: string, sep: string, d: string) =>
+  String(Number(Number(`${i}.${d}`).toFixed(2))).replace(".", sep));
+
+/** A section that folds; the heading shows a one-line answer so the closed state still says something. */
+/** keepHint: the hint is the answer itself (not a preview of the body), so it stays when open. */
+function Fold({ title, hint, count, open, keepHint, children }: { title: string; hint?: ReactNode; count?: number; open?: boolean; keepHint?: boolean; children: ReactNode }) {
+  return (
+    <details className="fold" open={open || undefined}>
+      <summary onClick={() => sound("select")}>
+        <span className="fold__head">
+          <span className="fold__title">{title}{count != null && <span className="fold__count num">{count}</span>}</span>
+          {hint && <span className={`fold__hint${keepHint ? " is-kept" : ""}`}>{hint}</span>}
+        </span>
+        <span className="fold__chevron" aria-hidden />
+      </summary>
+      <div className="fold__body">{children}</div>
+    </details>
+  );
+}
