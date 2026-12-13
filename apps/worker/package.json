@@ -1,0 +1,26 @@
+{
+  "name": "@airlock/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json && node --enable-source-maps dist/main.js",
+    "start": "node --enable-source-maps dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
+    "h1": "tsc -p tsconfig.json && node dist/scripts/h1_test.js"
+  },
+  "dependencies": {
+    "@airlock/shared": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "tweetnacl": "^1.0.3",
+    "@solana/web3.js": "^1.98.0",
+    "bs58": "^6.0.0",
+    "hono": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
