@@ -1,0 +1,21 @@
+node_modules/
+.next/
+.next-prod/
+dist/
+target/
+.anchor/
+test-ledger/
+*.log
+.env
+.env.*
+!.env.example
+keys/
+*.sqlite
+*.sqlite-*
+.DS_Store
+
+# local tooling and archives
+.claude/
+*.zip
+docs/screenshots/
+*.tsbuildinfo
