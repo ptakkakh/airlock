@@ -13,7 +13,7 @@ export const RPC_URL = configured.startsWith("/")
 export const RPC_WS = process.env.NEXT_PUBLIC_RPC_WS
   ?? (configured.startsWith("/") ? PUBLIC_RPC.replace(/^http/, "ws") : undefined);
 export const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_PROGRAM_ID || "toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3");
-export const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL ?? "http://localhost:8790";
+export const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL ?? (typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) ? "http://localhost:8790" : "");
 export const TELEGRAM_BOT = process.env.NEXT_PUBLIC_TELEGRAM_BOT ?? "";
 
 const DEFAULT_MINT: Record<ClusterName, string> = {

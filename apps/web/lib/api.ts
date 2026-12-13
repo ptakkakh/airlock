@@ -2,11 +2,13 @@ import type { Evidence, FlightDto, RadioLine } from "@airlock/shared";
 import { WORKER_URL } from "./config";
 
 async function get<T>(path: string): Promise<T> {
+  if (!WORKER_URL) throw new TypeError("Failed to fetch");
   const r = await fetch(`${WORKER_URL}${path}`, { cache: "no-store" });
   if (!r.ok) throw new Error(`${r.status} ${path}`);
   return r.json() as Promise<T>;
 }
 async function post<T>(path: string, body: unknown): Promise<T> {
+  if (!WORKER_URL) throw new TypeError("Failed to fetch");
   const r = await fetch(`${WORKER_URL}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json() as Promise<T>;
@@ -53,6 +55,7 @@ export const api = {
     post<AgentSettings>(`/agent-settings`, body),
   faucet: (owner: string) => post<{ ok: boolean; sig?: string }>(`/dev/faucet`, { owner }),
   radioStream: (pending: string, onLine: (l: RadioLine) => void) => {
+    if (!WORKER_URL) return () => {};
     const es = new EventSource(`${WORKER_URL}/flights/${pending}/radio/stream`);
     es.onmessage = (e) => { try { onLine(JSON.parse(e.data)); } catch { /* ignore */ } };
     return () => es.close();
