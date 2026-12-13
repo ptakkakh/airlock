@@ -1,0 +1,27 @@
+.keeper {
+  width:min(112%,76svh); aspect-ratio:1; justify-self:center;
+  position:relative; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+}
+.keeper canvas,.poster { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.poster {
+  background:url(/landing/keeper.webp) center/contain no-repeat,url(/landing/keeper-preview.webp) center/contain no-repeat;
+  transform:scale(.8831) rotate(4.47deg);
+}
+.poster::before {
+  content:""; position:absolute; left:49.84%; top:27.75%; translate:-50% -50%;
+  width:1.92%; aspect-ratio:1; border-radius:50%; background:white;
+  box-shadow:0 1px 2px #00123770;
+}
+.poster i,.poster b { position:absolute; background:#0b1120; border-radius:50%; top:40%; left:35.6%; width:3.2%; height:6.5%; }
+.poster i:nth-child(2) { left:61.2%; }
+.poster b { background:none; top:44%; left:46%; width:8%; height:4%; border-bottom:clamp(3px,.5vw,7px) solid #101420; }
+.keeper:is(:hover,:focus-visible,:active) b { transform:scale(1.35); }
+.keeper canvas { opacity:0; }
+.keeper[data-ready] canvas { opacity:1; }
+.keeper[data-ready] .poster { visibility:hidden; }
+.keeper i { transform-origin:center; }
+.keeper:not([data-ready]) i { animation:wink 2.4s ease-in-out infinite; }
+@keyframes wink { 0%,35%,43%,100% { transform:scaleY(1); } 39% { transform:scaleY(.08); } }
+@media (max-aspect-ratio:1/1) {
+  .keeper { width:auto; height:min(86vw,44svh,530px); min-height:0; flex:0 1 auto; }
+}

@@ -1,0 +1,4 @@
+Google Noto Emoji 3D, via Kenning's address book.
+https://github.com/googlefonts/noto-emoji/tree/3dpng/3D/png (d6a792cb12e3)
+Kenning cropped, centred and resized the original artwork to 72 px.
+Airlock uses the PNG files unchanged from Kenning. See LICENSE-noto-emoji.txt.
