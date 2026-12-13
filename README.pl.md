@@ -10,11 +10,12 @@
 </p>
 
 <p align="center">
-  <b>Ty klikasz „wyślij”. Airlock sprawdza, kto dostaje pieniądze.</b><br>
-  Chronione przelewy USDC na Solanie. Przelew do nowej osoby czeka w programie na Solanie, a agent AI sprawdza historię odbiorcy w danych CoinGecko. Zwyczajna historia: pieniądze docierają wcześniej. Wzorzec oszustwa: wracają do Ciebie.
+  <b>Wysyłasz USDC. Airlock sprawdza odbiorcę.</b><br>
+  Program na Solanie zatrzymuje przelew na wybrany przez Ciebie czas. Agent sprawdza historię portfela w CoinGecko. Do chwili doręczenia możesz cofnąć przelew.
 </p>
 
 <p align="center">
+  <a href="https://airlock-usdc.vercel.app/"><b>Demo bez portfela</b></a> ·
   <a href="#jak-używamy-coingecko-api"><b>Dane CoinGecko</b></a> ·
   <a href="#jak-używamy-solany"><b>Program na Solanie</b></a> ·
   <a href="#jak-decyduje-agent"><b>Reguły decyzji</b></a> ·
@@ -30,16 +31,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.webp" alt="25 USDC wychodzi z portfela i zatrzymuje się w Airlock; biegnie czas ochrony, a pojawiają się kolejne sprawdzenia z CoinGecko; przy zwyczajnej historii pieniądze idą dalej wcześniej; przy drugim, podejrzanym adresie wracają do portfela" width="100%">
+  <img src="docs/images/demo.gif" alt="Dwa scenariusze przelewu 25 USDC. Wcześniejsze doręczenie i zwrot do nadawcy." width="100%">
 </p>
 
-Przelew bankowy można przez chwilę cofnąć. Przelewu USDC nie: kiedy dotrze, przepadł. Oszustwa w stylu „wyślij po prostu na ten nowy portfel” działają właśnie dlatego.
-
-Airlock dodaje brakującą pauzę i skraca ją, kiedy tylko może. Przelew do nowej osoby nie wychodzi od razu: czeka w programie na Solanie tyle, ile sam ustawisz (na przykład od 1 do 20 minut albo od 30 minut do 2 dni). W tym czasie agent sprawdza portfel odbiorcy w **danych on-chain z CoinGecko**. Jeśli historia wygląda zwyczajnie, pieniądze docierają wcześniej. Jeśli adres zachowuje się jak konto „słupa” (wielu nowych wpłacających, wszystko wypłacane w kilka minut), pieniądze wracają do Ciebie. Dopóki przelew nie dotrze, cofniesz go jednym stuknięciem, w aplikacji albo w Telegramie.
-
-> Zbudowane na **Long Tail: AI Agents with CoinGecko Data** (Superteam × CoinGecko).
-
-**Agent może tylko przytrzymać przelew, najdłużej tyle, ile pozwoliłeś, albo oddać go Tobie. Nigdy nie wyśle go nigdzie indziej.** Pilnuje tego program na Solanie, nie obietnica.
+W teście na devnecie agent skrócił oczekiwanie z **20 minut do 1 minuty** dla portfela z 99 dniami historii. Przy nowym adresie zachował pełne 20 minut. Brak historii nie wystarczył do przyspieszenia przelewu.
 
 ## Jak to wygląda
 
@@ -147,6 +142,7 @@ Wymaga Node 22+ (testowane na 26) i pnpm 11. Lokalny łańcuch: Linux albo WSL z
 ```bash
 git clone https://github.com/ptakkakh/airlock && cd airlock
 pnpm install
+pnpm verify:evidence              # sprawdź sumy SHA-256 zapisanych decyzji
 cp .env.example .env              # na pierwsze uruchomienie każdy klucz jest opcjonalny
 pnpm build
 pnpm dev:worker                   # agent, listener, crank, API na :8790

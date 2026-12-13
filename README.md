@@ -10,11 +10,12 @@
 </p>
 
 <p align="center">
-  <b>You hit send. It checks who gets paid.</b><br>
-  Protected USDC transfers on Solana. A send to someone new waits in a Solana program while an AI agent reads the recipient's history with CoinGecko data. Ordinary history: the money arrives early. A scam pattern: it comes back.
+  <b>You hit send. Airlock checks who gets paid.</b><br>
+  A Solana program holds your USDC for a window you choose. An agent checks the recipient’s wallet history with CoinGecko. You can cancel until delivery.
 </p>
 
 <p align="center">
+  <a href="https://airlock-usdc.vercel.app/"><b>Try the wallet-free demo</b></a> ·
   <a href="#how-coingecko-api-is-used"><b>CoinGecko data</b></a> ·
   <a href="#how-solana-is-used"><b>Solana program</b></a> ·
   <a href="#how-the-agent-decides"><b>Decision rules</b></a> ·
@@ -30,16 +31,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.webp" alt="25 USDC leaves a wallet and stops in Airlock; a hold timer runs while CoinGecko checks tick in; with an ordinary history the money goes on early; for a second, scam-like address the money comes back to the wallet" width="100%">
+  <img src="docs/images/demo.gif" alt="Two outcomes for a 25 USDC transfer. Early delivery and a refund to the sender." width="100%">
 </p>
 
-A bank transfer can be recalled for a while. A USDC transfer cannot: the moment it lands, it is gone. Scams that ask for "just send it to this new wallet" work because of that.
-
-Airlock adds the missing pause, and makes it short when it can. A send to someone new does not leave at once: it waits in a Solana program for a time you set yourself (for example 1 minute to 20 minutes, or 30 minutes to 2 days). During that time an agent investigates the recipient's wallet with **CoinGecko on-chain data**. If the history looks ordinary, the money arrives early. If the address behaves like a money-mule account (many first-time payers, everything swept out within minutes), the money is sent back to you. Until it arrives, you can cancel it with one tap, from the app or from Telegram.
-
-> Built for **Long Tail: AI Agents with CoinGecko Data** (Superteam × CoinGecko).
-
-**The agent can only hold your send, at most as long as you allowed, or return it to you. It can never send it anywhere else.** The Solana program enforces this, not a promise.
+In a devnet test, a wallet with 99 days of history qualified for delivery in **1 minute instead of 20**. A new address kept the full 20-minute window. An empty history gave the agent no reason to rush.
 
 ## What it looks like
 
@@ -177,6 +172,7 @@ NEXT_PUBLIC_SOLANA_CLUSTER=localnet pnpm dev:web
 
 ```bash
 pnpm -r typecheck
+pnpm verify:evidence  # check local decision files against their SHA-256 filenames
 pnpm --filter @airlock/shared test            # gates and metrics on fixtures
 pnpm --filter @airlock/worker test            # budget, degraded data never refunds, R1 needs two evaluations, API contract
 pnpm --filter @airlock/bot test               # messages, buttons, deep links
