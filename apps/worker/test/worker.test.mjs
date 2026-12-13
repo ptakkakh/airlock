@@ -1,0 +1,346 @@
+// Pure / offline tests for the worker: normalisation, budget enforcement, degradation ⇒ never refund,
+// decision → on-chain action mapping, and the HTTP API contract against an in-memory SQLite db.
+// run: pnpm --filter @airlock/worker test   (compiles to dist/ first)
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { Keypair } from "@solana/web3.js";
+
+process.env.WORKER_DB_PATH = ":memory:";
+process.env.COINGECKO_API_KEY = "";
+process.env.AGENT_LLM = "0";
+process.env.SOLANA_CLUSTER = "localnet";
+process.env.BOT_INTERNAL_URL = "http://127.0.0.1:9"; // nothing listens there
+process.env.INTERNAL_SECRET = "test-secret";
+
+let S, I, A, API, DB, shared;
+before(async () => {
+  S = await import("../dist/sources.js");
+  I = await import("../dist/investigator.js");
+  A = await import("../dist/agent.js");
+  API = await import("../dist/api.js");
+  DB = await import("../dist/db.js");
+  shared = await import("@airlock/shared");
+});
+
+const pk = () => Keypair.generate().publicKey.toBase58();
+const NOW = 1_800_000_000;
+const iso = (ts) => new Date(ts * 1000).toISOString();
+
+// ------------------------------------------------------------------ normalisation
+
+test("parseTs handles ISO, seconds and milliseconds", () => {
+  assert.equal(S.parseTs("2026-12-13T00:00:00Z"), 1797120000);
+  assert.equal(S.parseTs(1797120000), 1797120000);
+  assert.equal(S.parseTs(1797120000123), 1797120000);
+  assert.equal(S.parseTs("1797120000"), 1797120000);
+});
+
+test("normalise: owner mapping from cache, amount_raw fallback, dedupe, stable USD", async () => {
+  const R = pk(), payer = pk(), payerAta = pk(), hub = pk();
+  DB.ownerCache.put(payerAta, payer, true);
+  DB.ownerCache.put(R, R, true);
+  DB.ownerCache.put(hub, hub, true);
+  const row = { tx_hash: "t1", direction: "in", token_address: "USDCmint", amount_raw: "2500000", amount: null, block_timestamp: iso(NOW), from_address: payerAta, to_address: R, symbol: "USDC", decimals: 6 };
+  const out = { tx_hash: "t2", direction: "out", token_address: "USDCmint", amount_raw: "2400000", amount: "2.4", block_timestamp: String(NOW + 60), from_address: R, to_address: hub, symbol: "usdc", decimals: 6 };
+  const ctx = S.newCtx();
+  const n = await S.normalise(ctx, R, [row, row, out]);
+  assert.equal(n.transfers.length, 2, "duplicate row dropped");
+  const [i, o] = n.transfers;
+  assert.equal(i.amount, 2.5);
+  assert.equal(i.usd, 2.5);
+  assert.equal(i.fromOwner, payer, "token account mapped to its owner");
+  assert.equal(i.toOwner, R);
+  assert.equal(i.mapped, true);
+  assert.equal(o.toOwner, hub);
+  assert.equal(o.ts, NOW + 60);
+  assert.equal(n.ownerMap[payerAta], payer);
+  assert.equal(ctx.calls.length, 0, "everything came from the owner cache");
+});
+
+// ------------------------------------------------------------------ budget
+
+test("CoinGecko budget is enforced (no key ⇒ status 0 and gate D input false)", async () => {
+  const ctx = S.newCtx(3);
+  for (let i = 0; i < 3; i++) {
+    const r = await S.cg(ctx, "recent", "/x", { a: i });
+    assert.equal(r.status, 0);
+  }
+  await assert.rejects(() => S.cg(ctx, "recent", "/x"), S.BudgetExceeded);
+  assert.equal(ctx.budgetExceeded, true);
+  assert.equal(ctx.allCgOk, false);
+  assert.equal(ctx.calls.length, 3);
+  assert.ok(ctx.calls.every((c) => !c.url.includes("key")), "no key in logged URLs");
+});
+
+// ------------------------------------------------------------------ fake sources
+
+/** Fake CoinGecko/RPC world. `world.rows[addr]` = raw CG transfer rows; every CG call goes through the real budget gate. */
+function fakeSources(world) {
+  const charge = (ctx, tool, status = world.status ?? 200) => {
+    S.checkCgBudget(ctx);
+    S.logCall(ctx, { url: `/fake/${tool}`, params: {}, ts: NOW, status, ms: 1, sha256Body: "x", source: "coingecko", tool });
+    return status === 200;
+  };
+  return {
+    async transfers(ctx, tool, addr, params) {
+      if (!charge(ctx, tool)) return null;
+      let rows = world.rows[addr] ?? [];
+      if (params.direction) rows = rows.filter((r) => r.direction === params.direction);
+      const from = params.from ?? NOW - 7 * 86400, to = params.to ?? NOW + 1;
+      rows = rows.filter((r) => { const t = S.parseTs(r.block_timestamp); return t >= from && t <= to; });
+      return params.per_page === 1 ? rows.slice(0, 1) : rows;
+    },
+    async balances(ctx, addr) { if (!charge(ctx, "balances")) return null; return { totalValueUsd: world.balances[addr] ?? 0, updatedAt: NOW - 60 }; },
+    async trades(ctx) { if (!charge(ctx, "trades")) return null; return []; },
+    normalise: S.normalise,
+    async rpcAge() { return { floorDays: world.rpcAgeDays, exhausted: false }; },
+    async freshCanary() { return { missing: world.canaryMissing ? ["sig"] : [] }; },
+  };
+}
+
+/** Recipient that receives from 6 fresh payers in 24 h and sweeps each within 3 min to an aggregating hub. */
+function muleWorld() {
+  const R = pk(), H = pk();
+  const rows = { [R]: [], [H]: [] };
+  for (let i = 0; i < 6; i++) {
+    const p = pk(), t = NOW - 3600 * (i + 1);
+    for (const a of [p, R, H]) DB.ownerCache.put(a, a, true);
+    rows[R].push({ tx_hash: `in${i}`, direction: "in", token_address: "U", amount_raw: "10000000", amount: "10", block_timestamp: iso(t), from_address: p, to_address: R, symbol: "USDC", decimals: 6 });
+    rows[R].push({ tx_hash: `out${i}`, direction: "out", token_address: "U", amount_raw: "10000000", amount: "10", block_timestamp: iso(t + 180), from_address: R, to_address: H, symbol: "USDC", decimals: 6 });
+  }
+  for (let i = 0; i < 30; i++) rows[H].push({ tx_hash: `h${i}`, direction: "in", token_address: "U", amount_raw: "20000000", amount: "20", block_timestamp: iso(NOW - 3000 * i), from_address: pk(), to_address: H, symbol: "USDC", decimals: 6 });
+  return { R, H, world: { rows, balances: { [R]: 1, [H]: 5 }, rpcAgeDays: 0.5, canaryMissing: false } };
+}
+
+const subject = (R, extra = {}) => ({ pending: pk(), recipient: R, isSelf: false, kind: 0, createdTs: NOW - 60, floorTs: NOW + 600, maxTs: NOW + 86400, releaseTs: NOW + 86400, contact: null, previousR1PassTs: null, ...extra });
+
+test("investigator runs the mandatory minimum and stays within the CoinGecko budget", async () => {
+  const { R, H, world } = muleWorld();
+  const inv = await I.investigate(subject(R), { mode: "full", llm: false, sources: fakeSources(world), now: NOW });
+  const cgCalls = inv.calls.filter((c) => c.source === "coingecko").length;
+  assert.ok(cgCalls <= shared.T.investigationMaxCgCalls, `${cgCalls} CG calls`);
+  for (const t of ["recent", "inflow24", "outflow24", "balances", "age_probe", "rpc_age", "fresh_canary", "hub"]) assert.ok(inv.toolsRun.some((k) => k.startsWith(`${t}:`)), `ran ${t}`);
+  assert.equal(inv.obs.hubs[0].address, H);
+  assert.equal(inv.obs.completeness.allCallsOk, true);
+});
+
+test("full data + second evaluation ≥10 min later reaches refund; kind=business never does", async () => {
+  const { R, world } = muleWorld();
+  const first = await I.investigate(subject(R), { mode: "full", llm: false, sources: fakeSources(world), now: NOW });
+  const g1 = shared.evaluate(first.obs);
+  assert.equal(g1.decision, "refund_pending", JSON.stringify(g1.r1.conditions.filter((c) => !c.pass)));
+  const second = await I.investigate(subject(R, { previousR1PassTs: NOW - 700 }), { mode: "full", llm: false, sources: fakeSources(world), now: NOW });
+  assert.equal(shared.evaluate(second.obs).decision, "refund");
+  const biz = await I.investigate(subject(R, { kind: 1, previousR1PassTs: NOW - 700 }), { mode: "full", llm: false, sources: fakeSources(world), now: NOW });
+  assert.notEqual(shared.evaluate(biz.obs).decision, "refund");
+});
+
+test("degradation: no CoinGecko data ⇒ hold to max, never refund", async () => {
+  const { R, world } = muleWorld();
+  const inv = await I.investigate(subject(R, { previousR1PassTs: NOW - 700 }), { mode: "full", llm: false, sources: fakeSources({ ...world, status: 0 }), now: NOW });
+  const g = shared.evaluate(inv.obs);
+  assert.equal(g.d.pass, false);
+  assert.equal(g.decision, "max");
+});
+
+test("degradation: CoinGecko behind RPC (canary) or budget exhausted ⇒ never refund", async () => {
+  const { R, world } = muleWorld();
+  const lag = await I.investigate(subject(R, { previousR1PassTs: NOW - 700 }), { mode: "full", llm: false, sources: fakeSources({ ...world, canaryMissing: true }), now: NOW });
+  assert.notEqual(shared.evaluate(lag.obs).decision, "refund");
+  const { R: R2, world: w2 } = muleWorld();
+  const inv = await I.investigate(subject(R2, { previousR1PassTs: NOW - 700 }), { mode: "recheck", cache: null, llm: false, sources: fakeSources(w2), now: NOW });
+  // budget squeeze: re-run with a 2-call budget by recheck mode and a cache that forces the small budget
+  const cache = { ...inv.cache, hubs: [] };
+  const squeezed = await I.investigate(subject(R2, { previousR1PassTs: NOW - 700 }), { mode: "recheck", cache, llm: false, sources: fakeSources(w2), now: NOW });
+  const g = shared.evaluate(squeezed.obs);
+  assert.ok(squeezed.calls.filter((c) => c.source === "coingecko").length <= shared.T.recheckMaxCgCalls);
+  if (squeezed.obs.completeness.budgetExceeded) assert.notEqual(g.decision, "refund");
+});
+
+test("shortened flight + incomplete data ⇒ extend_max to max_ts", async () => {
+  const { R, world } = muleWorld();
+  const inv = await I.investigate(subject(R, { releaseTs: NOW + 600 }), { mode: "full", llm: false, sources: fakeSources({ ...world, status: 429 }), now: NOW });
+  const g = shared.evaluate(inv.obs);
+  assert.equal(g.decision, "extend_max");
+  assert.equal(g.targetTs, NOW + 86400);
+});
+
+// ------------------------------------------------------------------ decision → chain action
+
+const F = { isSelf: false, kind: 0, releaseTs: NOW + 86400, floorTs: NOW + 600, maxTs: NOW + 86400 };
+const G = (decision, dPass = true, targetTs = null) => ({ decision, targetTs, d: { pass: dPass, conditions: [] } });
+
+test("planAction: hard safety rules", () => {
+  assert.deepEqual(A.planAction(F, G("refund"), NOW, true), { kind: "refund" });
+  assert.equal(A.planAction({ ...F, kind: 1 }, G("refund"), NOW, true).kind, "none");
+  assert.equal(A.planAction({ ...F, isSelf: true }, G("refund"), NOW, true).kind, "none");
+  assert.equal(A.planAction(F, G("refund", false), NOW, true).kind, "none");
+  assert.equal(A.planAction(F, G("refund"), NOW + 86400, true).kind, "none", "window closed");
+});
+
+test("planAction: shorten never below floor, extend only when shortened, memo when holding", () => {
+  assert.deepEqual(A.planAction(F, G("shorten_floor", true, NOW + 10), NOW, true), { kind: "shorten", newTs: NOW + 600 });
+  assert.equal(A.planAction({ ...F, isSelf: true }, G("shorten_floor", true, NOW + 600), NOW, true).kind, "none");
+  assert.deepEqual(A.planAction({ ...F, releaseTs: NOW + 600 }, G("extend_max", false, NOW + 86400), NOW, true), { kind: "extend", newTs: NOW + 86400 });
+  assert.equal(A.planAction(F, G("max", false), NOW, true).kind, "memo");
+  assert.equal(A.planAction(F, G("max", false), NOW, false).kind, "none");
+  assert.equal(A.planAction(F, G("refund_pending"), NOW, true).kind, "memo");
+});
+
+test("evidence hash is stable and covers the decision", () => {
+  const { R, world } = muleWorld();
+  return I.investigate(subject(R), { mode: "full", llm: false, sources: fakeSources(world), now: NOW }).then((inv) => {
+    const g = shared.evaluate(inv.obs);
+    const card = shared.buildCard(g, inv.calls, null);
+    const ev = A.buildEvidence("P", g, inv.calls, inv.ownerMap, card, NOW, "none");
+    const h1 = shared.evidenceHash(ev).hex, h2 = shared.evidenceHash(JSON.parse(JSON.stringify(ev))).hex;
+    assert.equal(h1, h2);
+    assert.notEqual(h1, shared.evidenceHash({ ...ev, decision: "max" }).hex);
+    assert.equal(ev.rule, "R1");
+  });
+});
+
+// ------------------------------------------------------------------ API contract
+
+test("API contract (in-memory db)", async () => {
+  const enq = [];
+  const app = API.createApp({
+    enqueue: (p, m) => { enq.push([p, m]); return true; }, isBusy: () => false,
+    upsertFromChain: async () => ({ found: false, isNew: false }), faucet: async () => ({ ok: true, sig: "s" }), status: () => ({ test: true }),
+  });
+  const owner = pk(), pending = pk(), recipient = pk();
+  DB.flights.upsert({ pending, vault: pk(), owner, recipient, mint: pk(), amount: 4, nonce: 0, createdTs: NOW, floorTs: NOW + 60, maxTs: NOW + 600, releaseTs: NOW + 600, isSelf: false, kind: 0, status: "in_air" });
+  const j = async (r) => ({ status: r.status, body: await r.json() });
+
+  const health = await j(await app.request("/health"));
+  assert.equal(health.status, 200);
+  assert.equal(health.body.ok, true);
+
+  assert.equal((await app.request("/flights?owner=nope")).status, 400);
+  const list = await j(await app.request(`/flights?owner=${owner}`));
+  assert.equal(list.body.length, 1);
+  const f = list.body[0];
+  for (const k of ["pending", "vault", "owner", "recipient", "mint", "amount", "nonce", "createdTs", "floorTs", "maxTs", "releaseTs", "isSelf", "kind", "status", "decision", "evidenceHash", "card", "label", "lastTx", "updatedAt"]) assert.ok(k in f, `FlightDto.${k}`);
+  assert.equal((await j(await app.request(`/flights/${pending}`))).body.pending, pending);
+  assert.equal((await app.request(`/flights/${pk()}`)).status, 404);
+
+  DB.radio.push({ pending, ts: NOW, kind: "call", text: "CoinGecko /transfers 24h in → 0 rows" });
+  const radio = await j(await app.request(`/flights/${pending}/radio`));
+  assert.equal(radio.body[0].kind, "call");
+
+  const post = (path, body) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal((await post(`/flights/${pending}/label`, { label: "Brat", owner: pk() })).status, 403);
+  assert.equal((await post(`/flights/${pending}/label`, { label: "Brat", owner, contact: "bad" })).status, 400);
+  assert.deepEqual((await j(await post(`/flights/${pending}/label`, { label: "Brat", owner, contact: recipient }))).body, { ok: true });
+  assert.equal(DB.flights.get(pending).label, "Brat");
+
+  const rc = await j(await post(`/flights/${pending}/recheck`, {}));
+  assert.equal(rc.body.ok, true);
+  assert.deepEqual(enq[0], [pending, "recheck"]);
+  assert.equal((await post(`/flights/${pk()}/recheck`, {})).status, 404);
+
+  const hash = "ab".repeat(32);
+  assert.equal((await app.request(`/evidence/${hash}.json`)).status, 404);
+  DB.evidenceStore.put(hash, pending, '{"a":1}');
+  const ev = await app.request(`/evidence/${hash}.json`);
+  assert.equal(ev.status, 200);
+  assert.deepEqual(await ev.json(), { a: 1 });
+
+  const radar = await j(await app.request("/radar"));
+  for (const k of ["generatedAt", "total", "early", "half", "full", "wouldReturn", "reviewedHonest", "rows"]) assert.ok(k in radar.body, `RadarSummary.${k}`);
+
+  const tg = await j(await post("/telegram/link", { owner }));
+  assert.ok(tg.body.code.length >= 6);
+  assert.equal(tg.body.url, null);
+
+  assert.equal((await post("/flights/announce", { pending: "x" })).status, 400);
+  assert.deepEqual((await j(await post("/dev/faucet", { owner }))).body, { ok: true, sig: "s" });
+  const cors = await app.request("/health", { headers: { origin: "http://localhost:3000" } });
+  assert.ok(cors.headers.get("access-control-allow-origin"));
+});
+
+test("budget exhausted mid-investigation ⇒ data incomplete ⇒ never refund", async () => {
+  const { R, world } = muleWorld();
+  const ctx = S.newCtx(3, 40, 60_000);
+  const tb = new I.Toolbox(ctx, subject(R, { previousR1PassTs: NOW - 700 }), fakeSources(world), () => {}, NOW);
+  await I.minimumPlan(tb, "full", null);
+  const obs = I.buildObs(tb, tb.subj, NOW, null);
+  assert.equal(obs.completeness.budgetExceeded, true);
+  assert.equal(ctx.calls.filter((c) => c.source === "coingecko").length, 3);
+  const g = shared.evaluate(obs);
+  assert.equal(g.d.pass, false);
+  assert.notEqual(g.decision, "refund");
+});
+
+// ------------------------------------------------------------------ Telegram linking (bot <-> worker internal API)
+
+test("checkSecret: constant-time match, empty never matches", () => {
+  assert.equal(API.checkSecret("test-secret"), true);
+  assert.equal(API.checkSecret("test-secreT"), false);
+  assert.equal(API.checkSecret(""), false);
+  assert.equal(API.checkSecret(undefined), false);
+  assert.equal(API.checkSecret("x", ""), false);
+});
+
+test("telegram code claim: single use, 15 min expiry, unknown code", () => {
+  const owner = pk(), t = 1_900_000_000;
+  DB.telegram.createCode(owner, "codeA001", t);
+  assert.deepEqual(DB.telegram.claim("nope0000", "111", "pl", t), { ok: false, error: "unknown" });
+  assert.deepEqual(DB.telegram.claim("codeA001", "111", "en", t + 60), { ok: true, owner });
+  assert.deepEqual(DB.telegram.claim("codeA001", "222", "pl", t + 61), { ok: false, error: "used" }, "second claim refused");
+  assert.deepEqual(DB.telegram.chatsFor(owner), [{ chatId: "111", lang: "en" }], "the first chat keeps the link");
+
+  DB.telegram.createCode(owner, "codeB002", t);
+  assert.deepEqual(DB.telegram.claim("codeB002", "333", "pl", t + 15 * 60 + 1), { ok: false, error: "expired" });
+  assert.deepEqual(DB.telegram.claim("codeB002", "333", "pl", t + 15 * 60 + 2), { ok: false, error: "expired" }, "expired stays expired");
+
+  // a new claim moves the owner to the new chat; the chat keeps its language setting
+  DB.telegram.createCode(owner, "codeC003", t);
+  DB.telegram.setLang("444", "en");
+  assert.equal(DB.telegram.claim("codeC003", "444", "pl", t + 5).ok, true);
+  assert.deepEqual(DB.telegram.chatsFor(owner), [{ chatId: "444", lang: "en" }]);
+  assert.deepEqual(DB.telegram.chat("444"), { owners: [owner], lang: "en" });
+  assert.equal(DB.telegram.unlink("444"), 1);
+  assert.deepEqual(DB.telegram.chatsFor(owner), []);
+});
+
+test("internal telegram endpoints require the secret and follow the claim rules", async () => {
+  const app = API.createApp({ enqueue: () => true, isBusy: () => false, upsertFromChain: async () => ({ found: false, isNew: false }), faucet: async () => ({ ok: true }), status: () => ({}) });
+  const owner = pk();
+  const req = (path, body, secret = "test-secret") => app.request(path, {
+    method: body ? "POST" : "GET",
+    headers: { "content-type": "application/json", ...(secret ? { "x-internal-secret": secret } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const { code } = await (await req("/telegram/link", { owner }, null)).json();
+
+  assert.equal((await req("/internal/telegram/claim", { code, chatId: "42", lang: "pl" }, null)).status, 403, "no secret");
+  assert.equal((await req("/internal/telegram/claim", { code, chatId: "42", lang: "pl" }, "wrong")).status, 403, "wrong secret");
+  assert.equal((await req(`/internal/telegram/chats?owner=${owner}`, null, null)).status, 403);
+  assert.equal((await req("/internal/telegram/claim", { code, chatId: "not-a-chat" })).status, 400);
+  assert.equal((await req("/internal/telegram/claim", { code: "zzzzzzzz", chatId: "42" })).status, 404);
+
+  const ok = await req("/internal/telegram/claim", { code, chatId: "42", lang: "en" });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { ok: true, owner });
+  const again = await req("/internal/telegram/claim", { code, chatId: "43", lang: "en" });
+  assert.equal(again.status, 410);
+  assert.deepEqual(await again.json(), { ok: false, error: "used" });
+
+  assert.deepEqual(await (await req(`/internal/telegram/chats?owner=${owner}`)).json(), [{ chatId: "42", lang: "en" }]);
+  assert.equal((await req("/internal/telegram/lang", { chatId: "42", lang: "pl" })).status, 200);
+  assert.deepEqual(await (await req("/internal/telegram/chat/42")).json(), { owners: [owner], lang: "pl" });
+  assert.deepEqual(await (await req("/internal/telegram/unlink", { chatId: "42" })).json(), { ok: true, removed: 1 });
+  assert.deepEqual(await (await req("/internal/telegram/chat/42")).json(), { owners: [], lang: "pl" });
+});
+
+test("optional calls that run past the budget after the minimum plan do not make the data incomplete", async () => {
+  const { R, world } = muleWorld();
+  const ctx = S.newCtx(20, 40, 60_000);
+  const tb = new I.Toolbox(ctx, subject(R), fakeSources(world), () => {}, NOW);
+  await I.minimumPlan(tb, "full", null);
+  assert.equal(I.buildObs(tb, tb.subj, NOW, null).completeness.budgetExceeded, false);
+  for (let k = 0; k < 30 && !ctx.budgetExceeded; k++) await tb.run("history", { k: k % 4 + 1 + Math.floor(k / 4) * 10 });
+  assert.equal(ctx.budgetExceeded, true); // the explorer did hit the cap
+  assert.equal(I.buildObs(tb, tb.subj, NOW, null).completeness.budgetExceeded, false);
+});
