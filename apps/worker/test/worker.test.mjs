@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 
 process.env.WORKER_DB_PATH = ":memory:";
+process.env.TELEGRAM_BOT_USERNAME = "";
 process.env.COINGECKO_API_KEY = "";
 process.env.AGENT_LLM = "0";
 process.env.SOLANA_CLUSTER = "localnet";
