@@ -7,7 +7,7 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "build": "node scripts/check-i18n.mjs && next build",
     "start": "next start -p 3000",
-    "typecheck": "node scripts/check-i18n.mjs && tsc --noEmit"
+    "typecheck": "node scripts/check-i18n.mjs && next typegen && tsc --noEmit"
   },
   "dependencies": {
     "@airlock/shared": "workspace:*",
