@@ -1,0 +1,46 @@
+{
+  "started_at": "2026-12-13T13:18:39.120Z",
+  "base": "https://pro-api.coingecko.com/api/v3",
+  "A": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+  "B": "9XQHBsbbbgdXpfwWba3JKPCQy5Q23qGpzLa9SgT9pFB8",
+  "C": "2SMCNaaedC4cYT8XvffSn4tomPhJ36ct8sGQdx5TXG26",
+  "send": false,
+  "key_before": {
+    "plan": "Other",
+    "rate_limit_request_per_minute": 500,
+    "monthly_call_credit": 500000,
+    "current_total_monthly_calls": 35726,
+    "current_remaining_monthly_calls": 464274,
+    "api_key_rate_limit_request_per_minute": 500,
+    "api_key_monthly_call_credit": 500000,
+    "api_key_current_total_monthly_calls": 35726
+  },
+  "empty_B_status": 200,
+  "trades_status": 200,
+  "history_depth": {
+    "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9": {
+      "2026-11-01": 1,
+      "2026-09-01": 1,
+      "2026-06-01": 1,
+      "2026-01-01": 1,
+      "2025-06-01": 1,
+      "2025-01-01": 1,
+      "2024-06-01": 1
+    }
+  },
+  "rpc_age_A": {
+    "oldest": "2026-10-29T16:42:53.000Z",
+    "calls": 5
+  },
+  "key_after": {
+    "plan": "Other",
+    "rate_limit_request_per_minute": 500,
+    "monthly_call_credit": 500000,
+    "current_total_monthly_calls": 35768,
+    "current_remaining_monthly_calls": 464232,
+    "api_key_rate_limit_request_per_minute": 500,
+    "api_key_monthly_call_credit": 500000,
+    "api_key_current_total_monthly_calls": 35768
+  },
+  "finished_at": "2026-12-13T13:19:02.152Z"
+}

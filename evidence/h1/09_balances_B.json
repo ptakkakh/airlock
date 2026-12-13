@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "ms": 698,
+  "path": "/onchain/wallets/9XQHBsbbbgdXpfwWba3JKPCQy5Q23qGpzLa9SgT9pFB8/balances",
+  "params": {
+    "networks": "solana",
+    "per_page": 100
+  },
+  "body": {
+    "data": {
+      "id": "9XQHBsbbbgdXpfwWba3JKPCQy5Q23qGpzLa9SgT9pFB8",
+      "type": "wallet_balance",
+      "attributes": {
+        "wallet_address": "9XQHBsbbbgdXpfwWba3JKPCQy5Q23qGpzLa9SgT9pFB8",
+        "total_value_usd": "0.0",
+        "total_holdings": 0,
+        "networks": [
+          {
+            "network": "solana",
+            "value_usd": "0.0",
+            "holdings": 0,
+            "last_updated_at": "2026-12-13T13:21:00Z"
+          }
+        ],
+        "balances": []
+      }
+    }
+  }
+}
