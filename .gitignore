@@ -19,3 +19,5 @@ keys/
 *.zip
 docs/screenshots/
 *.tsbuildinfo
+.vercel/
+apps/web/next-env.d.ts
