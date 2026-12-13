@@ -1,0 +1,12 @@
+{
+  "status": 200,
+  "ms": 505,
+  "path": "/onchain/networks/solana/wallets/9XQHBsbbbgdXpfwWba3JKPCQy5Q23qGpzLa9SgT9pFB8/transfers",
+  "params": {},
+  "body": {
+    "data": [],
+    "meta": {
+      "next_cursor": null
+    }
+  }
+}
