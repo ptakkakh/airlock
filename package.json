@@ -5,6 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@11.5.1",
   "scripts": {
+    "verify:evidence": "node scripts/verify-evidence.mjs",
     "dev:web": "pnpm --filter @airlock/web dev",
     "dev:worker": "pnpm --filter @airlock/worker dev",
     "dev:bot": "pnpm --filter @airlock/bot dev",
