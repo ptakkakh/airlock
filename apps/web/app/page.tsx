@@ -91,14 +91,12 @@ function Decisions() {
   </>;
 }
 
-const showcase = process.env.NEXT_PUBLIC_SHOWCASE === "1";
-
 function DemoButton() {
   const { t } = useT();
   const [playing, setPlaying] = useState(false);
   return <>
-    <button className={s.connect} onClick={() => setPlaying(true)}>
-      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden><path fill="currentColor" d="M5 2 18 10 5 18Z" /></svg>
+    <button className={s.watch} onClick={() => setPlaying(true)}>
+      <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden><path fill="currentColor" d="M5 2 18 10 5 18Z" /></svg>
       {t("watchDemo")}
     </button>
     <MotionDialog open={playing} onDismiss={() => setPlaying(false)} panelClass={s.movie} label={t("watchDemo")}>
@@ -126,7 +124,7 @@ export default function Landing() {
   const loading = !ready && !open && !active;
 
   useEffect(() => {
-    if (!showcase && new URLSearchParams(location.search).get("connect") === "1") setOpen(true);
+    if (new URLSearchParams(location.search).get("connect") === "1") setOpen(true);
   }, []);
   useEffect(() => {
     if (open && publicKey) {
@@ -153,11 +151,11 @@ export default function Landing() {
           <h1>{pl ? <>Ty wysyłasz.<br/>Ja sprawdzam<br/>odbiorcę.</> : <>You hit send.<br/>I check who<br/>gets paid.</>}</h1>
           <p>{pl ? "Jestem Airlock. Sprawdzam historię portfela w CoinGecko. Jeśli wykryję podejrzany schemat, mogę zwrócić Ci USDC." : "I’m Airlock. I check the wallet’s history with CoinGecko and can return your USDC if I spot a suspicious pattern."}</p>
           <div className={s.actions}>
-            {showcase ? <DemoButton /> : <button className={s.connect} disabled={active}
+            <button className={s.connect} disabled={active}
               onPointerEnter={() => router.prefetch("/app")} onFocus={() => router.prefetch("/app")}
               onClick={() => { if (publicKey) enter(); else { router.prefetch("/app"); setOpen(true); } }}>
               <Wallet size={22} />{publicKey ? t("boarding") : t("connect")}
-            </button>}
+            </button>
             <Decisions />
           </div>
         </div>
@@ -165,6 +163,7 @@ export default function Landing() {
       </section>
       <footer className={s.bar}>
         <span><svg width="19" viewBox="0 0 24 20" fill="currentColor" aria-hidden><path d="M4 1h20l-4 4H0zm-4 7h20l4 4H4zm4 7h20l-4 4H0z"/></svg>Solana</span>
+        <DemoButton />
         <Credit />
       </footer>
       <div className={s.curtain} aria-hidden><i/><i/><i/></div>

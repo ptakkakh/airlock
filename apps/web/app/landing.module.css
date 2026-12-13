@@ -199,3 +199,7 @@ footer.bar { font-size:14px; font-weight:600; height:clamp(44px,8.5svh,92px); te
 .movie header { display:flex; align-items:center; justify-content:space-between; padding:6px 12px 6px 20px; font-size:14px; }
 .movie button { font-size:26px; width:44px; height:44px; flex:none; }
 .movie img { display:block; width:100%; height:auto; }
+
+.watch { display:inline-flex; align-items:center; gap:5px; font:inherit; padding:8px 0; }
+.watch:hover { text-decoration:underline; }
+@media (max-width:420px) { .watch svg, footer.bar > span svg { display:none; } footer.bar { font-size:11px; } }
