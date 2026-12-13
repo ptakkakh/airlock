@@ -6,6 +6,7 @@
   "packageManager": "pnpm@11.5.1",
   "scripts": {
     "verify:evidence": "node scripts/verify-evidence.mjs",
+    "verify": "pnpm run verify:evidence && pnpm -r test",
     "dev:web": "pnpm --filter @airlock/web dev",
     "dev:worker": "pnpm --filter @airlock/worker dev",
     "dev:bot": "pnpm --filter @airlock/bot dev",
