@@ -1,0 +1,108 @@
+:root {
+  --arrive: 250ms cubic-bezier(0,0,.1,1);
+  --depart: 167ms cubic-bezier(.4,0,1,1);
+}
+
+html:has(.motion-overlay[open]) { overflow:hidden; }
+.motion-overlay {
+  position:fixed;
+  inset:0;
+  width:100%;
+  height:100dvh;
+  max-width:none;
+  max-height:none;
+  margin:0;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:inherit;
+}
+.motion-overlay[open] { display:grid; place-items:center; }
+.motion-overlay::backdrop {
+  background:#00153470;
+  backdrop-filter:blur(7px);
+  transition:opacity var(--arrive);
+}
+.motion-overlay > div {
+  --rest:translateY(14px) scale(.966);
+  max-height:93dvh;
+  overflow:auto;
+  overscroll-behavior:contain;
+  transition:opacity var(--arrive), transform var(--arrive);
+}
+@media (max-width:699px) {
+  .motion-overlay > .sheet { align-self:end; --rest:translateY(100%); }
+}
+.motion-overlay[data-open=false]::backdrop,
+.motion-overlay[data-open=false] > div { opacity:0; transition-timing-function:ease-in; transition-duration:167ms; }
+.motion-overlay[data-open=false] > div { transform:var(--rest); }
+
+@starting-style {
+  .motion-overlay[open]::backdrop { opacity:0; }
+  .motion-overlay[open] > div { opacity:0; transform:var(--rest); }
+}
+.sheet-close { transition:transform 150ms ease, background 150ms ease; }
+.sheet-close:hover { background:var(--surface-3); }
+.sheet-close:active { transform:scale(.91); }
+.steps li, .steps li::after, .motion-overlay [aria-pressed] { transition:background-color 180ms, color 180ms; }
+
+@keyframes arrive {
+  from { opacity:0; transform:translate(var(--dx,0),var(--dy,10px)); }
+}
+@keyframes depart {
+  to { opacity:0; transform:translate(var(--dx,0),var(--dy,-6px)); }
+}
+::view-transition-new(.advance), ::view-transition-old(.returning) { --dx:28px; --dy:0; }
+::view-transition-new(.returning), ::view-transition-old(.advance) { --dx:-28px; --dy:0; }
+::view-transition-new(.advance), ::view-transition-new(.returning), ::view-transition-new(.screen) {
+  animation:arrive var(--arrive) both;
+  mix-blend-mode:normal;
+}
+::view-transition-old(.advance), ::view-transition-old(.returning), ::view-transition-old(.screen) {
+  animation:depart var(--depart) both;
+  mix-blend-mode:normal;
+}
+
+.waiting, .sheet .list-item { animation:arrive var(--arrive) backwards; --dy:5px; }
+.sheet .list-item:nth-child(2) { animation-delay:24ms; }
+.sheet .list-item:nth-child(n+3) { animation-delay:48ms; }
+
+@supports (interpolate-size:allow-keywords) {
+  details::details-content {
+    interpolate-size:allow-keywords;
+    height:0;
+    opacity:0;
+    overflow:clip;
+    transition:height var(--arrive), opacity 167ms, content-visibility 250ms allow-discrete;
+  }
+  details[open]::details-content { height:auto; opacity:1; }
+}
+@supports not (view-transition-name: scene) {
+  .desk, .dashboard, .steps + div, .story-grid .work-panel { animation:arrive var(--arrive); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .motion-overlay::backdrop, details::details-content { transition:none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation:none !important; }
+}
+
+.reveal {
+  display:grid;
+  grid-template-rows:1fr;
+  transition:grid-template-rows var(--arrive), opacity var(--arrive);
+}
+.reveal > div { min-height:0; }
+.reveal > div { overflow:clip; overflow-clip-margin:4px; }
+.reveal[inert] {
+  grid-template-rows:0fr;
+  opacity:0;
+  transition-duration:167ms;
+}
+@starting-style {
+  .reveal { grid-template-rows:0fr; opacity:0; }
+}
+.workspace .seg { transition:background-color 180ms, border-color 180ms, color 180ms; }
+.public-status .work-panel, .status__line, .transfer-overview, .radar-summary + .stack,
+.balance, .radio, .work-panel > .stack:first-child, .work-panel > .steps {
+  animation:arrive var(--arrive);
+  --dy:6px;
+}
