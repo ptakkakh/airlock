@@ -1,0 +1,221 @@
+<p align="center">
+  <img src="docs/images/icon.png" width="80" height="80" alt="Airlock">
+</p>
+
+<h1 align="center">Airlock</h1>
+
+<p align="center">
+  <b>English</b> ·
+  <a href="README.pl.md">Polski</a>
+</p>
+
+<p align="center">
+  <b>You hit send. It checks who gets paid.</b><br>
+  Protected USDC transfers on Solana. A send to someone new waits in a Solana program while an AI agent reads the recipient's history with CoinGecko data. Ordinary history: the money arrives early. A scam pattern: it comes back.
+</p>
+
+<p align="center">
+  <a href="#how-coingecko-api-is-used"><b>CoinGecko data</b></a> ·
+  <a href="#how-solana-is-used"><b>Solana program</b></a> ·
+  <a href="#how-the-agent-decides"><b>Decision rules</b></a> ·
+  <a href="#run-it-locally"><b>Run it</b></a> ·
+  <a href="#what-it-did-on-devnet"><b>Results</b></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/solana-devnet-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="Solana devnet">
+  <a href="https://www.coingecko.com/en/api/?utm_source=airlock&utm_medium=referral"><img src="https://img.shields.io/badge/data-CoinGecko%20API-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="Data: CoinGecko API"></a>
+  <img src="https://img.shields.io/badge/anchor-1.2-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="Anchor 1.2">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="License: MIT"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/demo.webp" alt="25 USDC leaves a wallet and stops in Airlock; a hold timer runs while CoinGecko checks tick in; with an ordinary history the money goes on early; for a second, scam-like address the money comes back to the wallet" width="100%">
+</p>
+
+A bank transfer can be recalled for a while. A USDC transfer cannot: the moment it lands, it is gone. Scams that ask for "just send it to this new wallet" work because of that.
+
+Airlock adds the missing pause, and makes it short when it can. A send to someone new does not leave at once: it waits in a Solana program for a time you set yourself (for example 1 minute to 20 minutes, or 30 minutes to 2 days). During that time an agent investigates the recipient's wallet with **CoinGecko on-chain data**. If the history looks ordinary, the money arrives early. If the address behaves like a money-mule account (many first-time payers, everything swept out within minutes), the money is sent back to you. Until it arrives, you can cancel it with one tap, from the app or from Telegram.
+
+> Built for **Long Tail: AI Agents with CoinGecko Data** (Superteam × CoinGecko).
+
+**The agent can only hold your send, at most as long as you allowed, or return it to you. It can never send it anywhere else.** The Solana program enforces this, not a promise.
+
+## What it looks like
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/landing.webp" alt="Landing: You hit send. I check who gets paid."></td>
+    <td width="50%"><img src="docs/images/limits.webp" alt="Setup: choose how long a transfer to someone new should wait"></td>
+  </tr>
+  <tr>
+    <td><b>Landing.</b> One wallet, one balance, nothing to learn first.</td>
+    <td><b>Your limits, on-chain.</b> The shortest and longest wait are written to Solana once, for this wallet only.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/transfer.webp" alt="Transfer details with folded sections"></td>
+    <td><img src="docs/images/transfer-open.webp" alt="Why this time: six passed checks with CoinGecko figures, and the two Solana transactions with Solscan links"></td>
+  </tr>
+  <tr>
+    <td><b>Every transfer explains itself.</b> Status, time line, and one-line answers you can open.</td>
+    <td><b>Why this time.</b> The checks behind the decision, with CoinGecko figures, and each step as a public Solana transaction.</td>
+  </tr>
+</table>
+
+The recipient gets a public status page (no wallet needed) that says when the money arrives. The app runs on desktop, on mobile and as a Telegram Mini App, in English and Polish.
+
+## What it did on devnet
+
+Real runs, test money, real data. The program is deployed on devnet; the recipients are real mainnet addresses, so the agent reads their real CoinGecko history.
+
+| Recipient | CoinGecko calls | What happened |
+|---|---|---|
+| Wallet with 99 days of history, 2 returning payers | 20 (+16 RPC) | All six "ordinary" checks passed. Wait cut from 20 minutes to the 1-minute floor, evidence hash written in a Memo, crank released it. |
+| Public exchange hot wallet, long history | 7 (+13 RPC) | Arrives early, released by the crank. |
+| Brand-new empty address | 6 (+3 RPC) | Full protection time: no history is not good history. |
+| Busy address, many small inflows swept on to two wallets | 20 (budget used) | Held for the full time. The model followed the money two hops on its own and named the pattern "flow-through account". |
+| Same wallet, sender pressed **Cancel** | — | 12 USDC back in Airlock in one signature, "Cancelled by the sender" in the log. |
+| A 5 USDC test send with Telegram linked | — | Arrived early; the chat got the agent's decision, then "delivered", a minute apart. |
+
+Every decision has an evidence file. Its SHA-256 is on-chain, in the pending account and in a Memo, so anyone can download the file, hash it and compare.
+
+## How it works
+
+| | A normal USDC transfer | With Airlock |
+|---|---|---|
+| **You press send** | The money is gone | It waits in a Solana program (PDA) |
+| **Recipient looks ordinary** | — | The agent cuts the wait, never below your floor |
+| **Recipient looks like a mule** | Lost | The agent returns it to you (only for sends to a person) |
+| **Data is missing or stale** | — | Nothing is shortened, nothing is returned: full wait |
+| **You change your mind** | Too late | Cancel with one tap until it arrives |
+
+One signature does everything: the app tops up your Airlock account from your wallet with exactly what is missing and creates the protected send in the same transaction.
+
+## How CoinGecko API is used
+
+CoinGecko data is the core signal: it decides every wait and every refund. Solana RPC only maps token accounts to owners, checks that CoinGecko is not behind the chain, and bounds an address's age. **RPC can veto an action, never trigger one.**
+
+For each send the agent investigates the recipient with a budget of at most 20 CoinGecko calls (6 for an hourly re-check):
+
+| Endpoint | What the agent learns |
+|---|---|
+| `GET /onchain/networks/solana/wallets/{address}/transfers` (`direction`, `from`/`to`, `cursor`, `per_page=300`) | How many *different* owners paid the recipient in 24 h and how many for the first time; how fast each inflow was swept out and to where; 30-day windows back for age and rhythm; continuity with a known contact. |
+| `GET /onchain/wallets/{address}/balances?networks=solana` | Does the recipient keep a balance? Is the address it sweeps to exchange-sized (then: never auto-refund)? |
+| `GET /onchain/networks/solana/wallets/{address}/trades` | Immediate USDC→SOL swaps after inflows. |
+| `GET /onchain/simple/networks/solana/token_price/{addresses}` | USD value of non-stablecoin outflows. |
+| `GET /key` | Credit accounting per investigation. |
+
+Every call is logged with its URL (without the key), parameters, time, HTTP status and the SHA-256 of the response body. The log, the computed metrics and the decision form the **evidence JSON** whose hash goes on-chain. Each step shows live in the app, under **Powered by CoinGecko API**.
+
+Code: [`apps/worker/src/sources.ts`](apps/worker/src/sources.ts) (client, budget, retries, call log), [`apps/worker/src/investigator.ts`](apps/worker/src/investigator.ts) (tools and minimum plan).
+
+## How Solana is used
+
+An Anchor program, [`chain/programs/airlock/src/lib.rs`](chain/programs/airlock/src/lib.rs), devnet id [`toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3`](https://solscan.io/account/toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3?cluster=devnet), holds each protected send in a PDA:
+
+| Instruction | Who | What it can do |
+|---|---|---|
+| `init_vault(floor, max, agent, guard)` | owner | One Airlock account per wallet, with the shortest and longest wait. |
+| `create_pending(amount, kind)` | owner | Moves the send into a pending account. `kind` is person or business. |
+| `shorten(new_ts, evidence_hash)` | agent | Never earlier than the owner's floor. |
+| `extend(new_ts, evidence_hash)` | agent | Never later than the owner's max. |
+| `refund(evidence_hash)` | owner, or agent | Owner any time before release. Agent only for sends to a person, and only back to the owner's account. |
+| `release()` | anyone | After `release_ts`, only to the recipient's token account. The worker's crank calls it every 60 s. |
+| `revoke_agent` / `revoke_guard` | owner | Switch the agent or the Telegram cancel key off at any time. |
+
+Only 6-decimal stablecoin mints are accepted. Withdrawals to yourself always wait the full maximum (scammers say "withdraw to yourself first"). Each agent decision carries a Memo `airlock:v1:<pending>:<action>:<evidence hash>`.
+
+## How the agent decides
+
+The LLM runs the investigation: which CoinGecko calls to make, how deep, whether to follow the money to a second hop. Code runs a mandatory minimum set of calls and enforces the budget. **The decision itself is computed by deterministic, published rules in [`packages/shared/src/gates.ts`](packages/shared/src/gates.ts). No model can bypass them.**
+
+- **Gate D, complete data.** All calls succeeded, pagination finished, CoinGecko not behind RPC, balances fresh. Otherwise: no shortening, no refund, and an earlier shortening goes back to the maximum.
+- **Gate S, arrive at the floor.** At least 90 days old, ordinary behaviour (outflows to several addresses with a balance kept, returning payers, or activity on several days), no burst of first-time payers in 7 days, no sudden change of rhythm.
+- **Gate R1, automatic return.** All of these, in two evaluations at least 10 minutes apart: declared a person (also enforced on-chain); under 14 days old; at least 5 distinct payers in 24 h, 80% of them first-time; at least 90% of each inflow swept out with a median under 30 minutes; balance under $20; sweeps to at most 2 addresses, none exchange-sized; the destination forwards the money too or is fed by other fresh addresses.
+- **Missing or stale data never shortens and never refunds.** It means the maximum wait.
+
+The LLM writes at most one sentence of explanation. Any number in it that is not among the computed metrics is rejected and replaced by a template. Models run through [OpenRouter](https://openrouter.ai); each wallet can pick its own model and bring its own key in **Limits**, signed by the wallet. Without any key the agent runs the fixed plan and the rules decide exactly the same way.
+
+## Telegram
+
+[@airlock_transfers_bot](https://t.me/airlock_transfers_bot) sends the agent's decision and the outcome of every send, with a button that opens the transfer to cancel it. Link a chat from **Limits → Link Telegram**. The bot never signs anything.
+
+## Run it locally
+
+Requires Node 22+ (tested on 26) and pnpm 11. For a local chain: Linux or WSL with the Solana CLI (Agave) and Anchor 1.2. Devnet needs neither.
+
+```bash
+git clone https://github.com/ptakkakh/airlock && cd airlock
+pnpm install
+cp .env.example .env              # every key is optional for a first run
+pnpm build
+```
+
+```bash
+pnpm dev:worker                   # agent, listener, crank, API on :8790
+pnpm dev:web                      # app on http://localhost:3000
+pnpm dev:bot                      # optional, needs TELEGRAM_BOT_TOKEN
+```
+
+On a test cluster the wallet list includes a test wallet, and **Get test USDC** calls the worker's faucet (a little SOL and 100 test USDC). On start the worker prints what is on and what is degraded: CoinGecko key, OpenRouter key, agent key, Telegram.
+
+<details>
+<summary><b>Local validator instead of devnet</b></summary>
+
+```bash
+bash scripts/local-validator.sh   # validator with the program preloaded (Linux/WSL)
+mkdir -p keys
+solana-keygen new --no-bip39-passphrase -o keys/agent.json
+solana-keygen new --no-bip39-passphrase -o keys/crank.json
+solana-keygen new --no-bip39-passphrase -o keys/test-mint.json
+SOLANA_CLUSTER=localnet pnpm dev:worker
+NEXT_PUBLIC_SOLANA_CLUSTER=localnet pnpm dev:web
+```
+</details>
+
+### Tests
+
+```bash
+pnpm -r typecheck
+pnpm --filter @airlock/shared test            # gates and metrics on fixtures
+pnpm --filter @airlock/worker test            # budget, degraded data never refunds, R1 needs two evaluations, API contract
+pnpm --filter @airlock/bot test               # messages, buttons, deep links
+pnpm --filter @airlock/chain-tests test:chain # program invariants against a local validator
+```
+
+### Environment
+
+See [`.env.example`](.env.example). The important ones:
+
+| Variable | Meaning |
+|---|---|
+| `COINGECKO_API_KEY` | CoinGecko Pro key (Analyst or higher for the on-chain wallet endpoints). Without it every investigation is incomplete and every send waits its maximum. |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Server default for the agent's model. Wallets can override both. |
+| `SOLANA_CLUSTER`, `RPC_URL`, `DATA_RPC_URL` | `localnet`, `devnet` or `mainnet-beta`; use a private RPC for data checks. |
+| `RPC_PROXY_TARGET` (web) | Private RPC the web app's `/api/rpc` forwards to, so the key never reaches the browser. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | Enables the bot and the "Link Telegram" button. |
+
+## Limitations
+
+- A fresh address used once and silent until release is invisible to data. Only time (the maximum wait), contact continuity and one-tap cancel protect.
+- Scams paid into an exchange deposit address are recognised as an exchange account and never auto-refunded.
+- Stablecoins only.
+- Thresholds are starting values, not calibrated on labelled fraud data. The rules are public, so a careful scammer can avoid an automatic return (keep a balance, sweep slowly). The hold, the explanation and cancel remain.
+- No labels such as "scam" are ever written on-chain, only a decision and an evidence hash.
+- Devnet only for now; the program's upgrade authority is held by the team for the hackathon.
+
+## Repository
+
+| Path | |
+|---|---|
+| `chain/` | Anchor program and its integration tests |
+| `packages/shared/` | Types, program client, metrics, gates D/S/R1, evidence hashing, copy |
+| `apps/worker/` | The agent: CoinGecko investigator, OpenRouter model, gates, signer, listener, crank, REST and SSE |
+| `apps/web/` | Next.js app: desktop, mobile, Telegram Mini App |
+| `apps/bot/` | Telegram bot |
+| `evidence/` | Evidence files of real decisions, and the CoinGecko hour-one measurements |
+| `scripts/` | Local validator and program build |
+
+## License
+
+[MIT](LICENSE). Data: [Powered by CoinGecko API](https://www.coingecko.com/en/api/?utm_source=airlock&utm_medium=referral). Airlock is not affiliated with CoinGecko.
