@@ -2,7 +2,7 @@
 // Discriminators follow Anchor: sha256("global:<ix>")[0..8], sha256("account:<Name>")[0..8], sha256("event:<Name>")[0..8].
 // They are checked against the generated IDL in tests (test/program.test.mjs).
 
-import { sha256 } from "@noble/hashes/sha256";
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
   PublicKey,
   SystemProgram,

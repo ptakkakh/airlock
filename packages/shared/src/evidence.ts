@@ -1,6 +1,6 @@
 // Canonical evidence JSON (sorted keys, no whitespace) and its SHA-256, which goes on-chain and into the Memo.
 
-import { sha256 } from "@noble/hashes/sha256";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { toHex } from "./program.js";
 
 export function canonicalize(value: unknown): string {
