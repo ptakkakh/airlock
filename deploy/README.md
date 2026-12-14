@@ -7,6 +7,16 @@ Two parts, two places:
 | `apps/web` | Vercel | Static and server-rendered pages, the private RPC proxy `/api/rpc` |
 | `apps/worker` + `apps/bot` | Any always-on Linux server (we use Oracle Cloud Always Free) | The listener, the crank (every 60 s), the live agent log and SQLite need a process that never sleeps and a disk |
 
+## Keeping it free
+
+Everything below fits free plans, as long as you keep to these rules:
+
+- **Oracle Cloud:** never press *Upgrade* to Pay As You Go. A Free Trial or Always Free account is not charged; when the trial credits end, paid resources stop instead of billing you. Use only shapes marked *Always Free-eligible* (`VM.Standard.A1.Flex` up to 4 OCPU / 24 GB in total, or `VM.Standard.E2.1.Micro`), one boot volume of the default size (Always Free covers 200 GB of block storage) and an ephemeral public IP. Do not add a load balancer, a reserved IP beyond the free one, or extra block volumes.
+- **Vercel:** the Hobby plan is free and has no card on file; it stops serving past its limits rather than charging.
+- **Caddy, Let's Encrypt, sslip.io, GitHub:** free.
+- **OpenRouter is the one real cost.** It bills tokens against prepaid credits, and the default model in `.env.example` is a paid one, called up to about 20 times per transfer. A public app means strangers can trigger investigations. To stay at zero: leave `OPENROUTER_API_KEY` empty (the agent then runs its fixed plan, and the rules decide exactly the same way), or pick a model whose id ends in `:free`, and keep auto top-up off.
+- **CoinGecko and the RPC provider:** use the keys you already have; they have monthly quotas, not surprise bills, unless you upgrade them.
+
 ## 1. Server (worker and bot)
 
 ### Create the machine (Oracle Cloud)
