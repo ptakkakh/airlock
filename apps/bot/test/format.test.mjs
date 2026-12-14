@@ -132,3 +132,12 @@ test("HTTP /notify checks the secret", async () => {
   assert.deepEqual(await (await fetch(`${url}/health`)).json(), { ok: true, mode: "disabled" });
   srv.close();
 });
+
+test("amounts carry the token they were sent in", () => {
+  assert.equal(F.money(0.25, "pl", "SOL"), "0,25 SOL");
+  assert.equal(F.money(1.123456789, "en", "SOL"), "1.1235 SOL");
+  assert.equal(F.money(0.000912345, "en", "SOL"), "0.000912 SOL");
+  assert.equal(F.money(400, "en"), "400 USDC", "old notifications without a symbol were USDC");
+  const n = { type: "landed", pending: "P", owner: "O", recipient: "9fQaZZZZZZZZkLmN", amount: 2.5, symbol: "JUP" };
+  assert.match(F.formatStatus(n, "en", "https://x").text, /2\.5 JUP → 9fQa…kLmN/);
+});

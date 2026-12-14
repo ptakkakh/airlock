@@ -11,9 +11,11 @@ import { ConnectGate, TopBar, useVaultOrHome } from "@/components/Shell";
 import { FlightPath } from "@/components/FlightPath";
 import { Skeleton } from "@/components/Skeleton";
 import { Del, Plane, Tower } from "@/components/icons";
-import { explainError, useAirlockActions, useHangar } from "@/lib/chain";
+import { explainError, spendable, useAirlockActions, useHangar, MIN_SOL_SEND } from "@/lib/chain";
+import { AssetTabs, useAssetChoice } from "@/components/AssetPicker";
+import { isNativeMint } from "@airlock/shared";
 import { useT, type Key } from "@/lib/i18n";
-import { short } from "@/lib/format";
+import { isStable, short } from "@/lib/format";
 import { api } from "@/lib/api";
 import { haptic, useMainButton } from "@/lib/telegram";
 
@@ -26,13 +28,15 @@ export default function SendPage() {
 }
 
 function SendInner() {
-  const home = useSearchParams().get("home") === "1";
+  const params = useSearchParams();
+  const home = params.get("home") === "1";
+  const mint = params.get("mint");
   const { t } = useT();
   return (
     <>
       <TopBar title={home ? t("moveToWallet") : t("send")} back="/app" />
       <ConnectGate>
-        <Flow home={home} />
+        <Flow home={home} mint={mint} />
       </ConnectGate>
     </>
   );
@@ -42,8 +46,8 @@ function isAddress(s: string) {
   try { return PublicKey.isOnCurve(new PublicKey(s).toBytes()) || s.length >= 32; } catch { return false; }
 }
 
-function Flow({ home }: { home: boolean }) {
-  const { t, duration, usd, decimal } = useT();
+function Flow({ home, mint }: { home: boolean; mint: string | null }) {
+  const { t, duration, usd, token, decimal } = useT();
   const { publicKey } = useWallet();
   const h = useHangar();
   const ok = useVaultOrHome(h.loading, !!h.vault);
@@ -60,35 +64,48 @@ function Flow({ home }: { home: boolean }) {
   const [err, setErr] = useState<Key | null>(null);
   const [done, setDone] = useState<{ pending: string; sig: string; at: number } | null>(null);
 
+  // moving money home offers only what came back to Airlock
+  const choices = home ? h.assets.filter((a) => a.vault > 0) : h.assets;
+  const [asset, chooseAsset] = useAssetChoice(choices, mint);
+  const pick = (m: string) => { if (m !== asset?.mint) setAmount("0"); chooseAsset(m); };
+  const native = !!asset && isNativeMint(asset.mint);
+  const stable = !!asset && (asset.stable || isStable(asset.symbol));
   const val = Number(amount);
   const recipient = home ? publicKey?.toBase58() ?? "" : to.trim();
   const validTo = useMemo(() => isAddress(recipient), [recipient]);
   // A send can spend the wallet plus anything that came back to Airlock; moving home only what is in Airlock.
-  const available = home ? h.hangarBalance : h.walletBalance + h.hangarBalance;
-  const fromWallet = home ? 0 : Math.max(0, val - h.hangarBalance);
+  const inVault = asset?.vault ?? 0;
+  const available = !asset ? 0 : home ? inVault : spendable(asset) + inVault;
+  const fromWallet = home ? 0 : Math.max(0, val - inVault);
   const tooMuch = val > available + 1e-9;
+  const tooSmall = native && val > 0 && val < MIN_SOL_SEND;
+  const amountOk = val > 0 && !tooMuch && !tooSmall;
+  // dollar coins are typed in cents; other tokens as precisely as they go (at most 6 places on this keypad)
+  const places = !asset ? 2 : stable ? 2 : Math.min(asset.decimals, 6);
+  const usdValue = asset?.priceUsd && !stable ? val * asset.priceUsd : null;
 
   const press = (k: string) => {
     haptic("light"); sound("key");
     setAmount((a) => {
       if (k === "del") return a.length <= 1 ? "0" : a.slice(0, -1);
-      if (k === ".") return a.includes(".") ? a : a + ".";
-      if (a.includes(".") && a.split(".")[1]!.length >= 2) return a;
-      return a === "0" ? k : a.length > 9 ? a : a + k;
+      if (k === ".") return a.includes(".") || places === 0 ? a : a + ".";
+      if (a.includes(".") && a.split(".")[1]!.length >= places) return a;
+      return a === "0" ? k : a.length > 12 ? a : a + k;
     });
   };
 
   const submit = useCallback(async () => {
     setBusy(true); setErr(null);
     try {
-      const r = await actions.takeOff(new PublicKey(recipient), val, home ? 0 : kind);
+      if (!asset) return;
+      const r = await actions.takeOff(new PublicKey(recipient), amount, home ? 0 : kind, asset);
       haptic("success"); sound("success");
       setDone({ ...r, at: Math.floor(Date.now() / 1000) });
       commitStep(3);
       api.announce(r.pending, r.sig).catch(() => {});
       if ((label || contact) && publicKey) api.label(r.pending, label, publicKey.toBase58(), contact || undefined).catch(() => {});
     } catch (e) { setErr(explainError(e)); haptic("error"); sound("error"); } finally { setBusy(false); }
-  }, [actions, recipient, val, home, kind, label, contact, publicKey]);
+  }, [actions, recipient, amount, asset, home, kind, label, contact, publicKey]);
 
   const next = useCallback(() => {
     if (step === 0) setStep(home ? 2 : 1);
@@ -99,13 +116,14 @@ function Flow({ home }: { home: boolean }) {
   useMainButton({
     text: step === 2 ? t("signTakeoff") : step === 3 ? t("viewFlight") : t("next"),
     onClick: next,
-    disabled: step === 0 ? !(val > 0) || tooMuch : step === 1 ? !validTo : false,
+    disabled: step === 0 ? !amountOk : step === 1 ? !validTo : false,
     busy,
     visible: !!h.vault,
   });
 
   if (h.loading) return <Skeleton kind="panel" rows={0} />;
-  if (!ok) return null;
+  if (!ok || !asset) return null;
+  const sym = asset.symbol;
 
   if (step === 3 && done)
     return (
@@ -115,7 +133,7 @@ function Flow({ home }: { home: boolean }) {
             <span className="chip">{t("tookOff")}</span>
             <span className="muted" style={{ fontSize: 13 }}>{label || short(recipient)}</span>
           </div>
-          <div className="review__amount num">{usd(val)}<small>USDC</small></div>
+          <div className="review__amount num">{token(val, asset)}<small>{sym}</small></div>
           {h.vault && (
             <FlightPath
               createdTs={done.at}
@@ -143,17 +161,21 @@ function Flow({ home }: { home: boolean }) {
       {step === 0 && (
         <>
           <div className="amount-display">
-            <div className="amount-display__value num">{amount.replace(".", decimal)}<span className="cur">USDC</span></div>
+            <AssetTabs assets={choices} value={asset.mint} onChange={pick} balance={(a) => (home ? a.vault : spendable(a) + a.vault)} label={t("asset")} />
+            <div className="amount-display__value num">{amount.replace(".", decimal)}<span className="cur">{sym}</span></div>
             <div className="amount-display__sub num">
-              {tooMuch ? <span style={{ color: "var(--return)" }}>{home ? t("insufficientParked") : t("insufficient")}</span> : <>{t("availableToSend")}: {usd(available)} USDC</>}
+              {tooMuch ? <span style={{ color: "var(--return)" }}>{home ? t("insufficientParked") : t("insufficient")}</span>
+                : tooSmall ? <span style={{ color: "var(--return)" }}>{t("minSol")}</span>
+                : <>{t("availableToSend")}: {token(available, asset)} {sym}{usdValue !== null && val > 0 ? ` · ${t("approxUsd")} $${usd(usdValue)}` : ""}</>}
             </div>
+            {native && !home && <div className="value-note">{t("solReserve")}</div>}
           </div>
           <div className="numpad">
             {["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "del"].map((k) => (
               <button key={k} onClick={() => press(k)} aria-label={k === "del" ? t("deleteDigit") : k === "." ? decimal : k}>{k === "del" ? <Del /> : k === "." ? decimal : k}</button>
             ))}
           </div>
-          <button className="btn btn--primary btn--lg btn--block tg-hide" disabled={!(val > 0) || tooMuch} onClick={() => setStep(home ? 2 : 1)}>{t("next")}</button>
+          <button className="btn btn--primary btn--lg btn--block tg-hide" disabled={!amountOk} onClick={() => setStep(home ? 2 : 1)}>{t("next")}</button>
         </>
       )}
 
@@ -189,7 +211,8 @@ function Flow({ home }: { home: boolean }) {
         <div className="stack">
           <div className="card">
             <div className="hero__label" style={{ marginBottom: 6 }}>{t("review")}</div>
-            <div className="review__amount num">{usd(val)}<small>USDC</small></div>
+            <div className="review__amount num">{token(val, asset)}<small>{sym}</small></div>
+            {usdValue !== null && <div className="muted num" style={{ fontSize: 14 }}>{t("approxUsd")} ${usd(usdValue)}</div>}
             <div className="muted" style={{ fontSize: 14, marginTop: 4 }}>{t("to")} {home ? t("walletBal") : (label || short(recipient, 6))}</div>
             <dl className="ticket__rows" style={{ marginTop: 14 }}>
               <div><dt>{t("recipient")}</dt><dd className="mono">{short(recipient, 6)}</dd></div>
@@ -201,6 +224,7 @@ function Flow({ home }: { home: boolean }) {
             <Tower size={20} />
             <span>{home ? t("fullWindowNote") : <>{t("tower")}: {duration(h.vault.maxSecs)}, {t("earlyIfHonest")}. {fromWallet > 0 ? t("fromWalletNote") + " " : ""}{t("trust")}</>}</span>
           </div>
+          {!stable && !home && <div className="value-note">{t("valueMayChange")}</div>}
           <Reveal>{err && <div className="note note--bad">{t(err)}</div>}</Reveal>
           <button className="btn btn--primary btn--lg btn--block tg-hide" disabled={busy}
             onClick={submit}>

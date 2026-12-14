@@ -14,19 +14,19 @@ export interface ChatRef { chatId: string; lang: Lang }
 
 export interface DecisionNotify {
   type: "decision";
-  pending: string; owner: string; recipient: string; amount: number;
+  pending: string; owner: string; recipient: string; amount: number; symbol?: string;
   decision: Decision; hypothesis?: Hypothesis | null; headline?: string | null; advice?: string | null;
   evidenceHash?: string | null; tx?: string | null; releaseTs?: number | null; label?: string | null;
   chats?: ChatRef[];
 }
 export interface StatusNotify {
   type: "landed" | "returned" | "cancelled";
-  pending: string; owner: string; recipient: string; amount: number; tx?: string | null; label?: string | null;
+  pending: string; owner: string; recipient: string; amount: number; symbol?: string; tx?: string | null; label?: string | null;
   chats?: ChatRef[];
 }
 export type Notify = DecisionNotify | StatusNotify;
 
-export interface FlightLite { pending: string; recipient: string; amount: number; releaseTs: number; createdTs?: number; status: string; label?: string | null }
+export interface FlightLite { pending: string; recipient: string; amount: number; symbol?: string; releaseTs: number; createdTs?: number; status: string; label?: string | null }
 
 // ------------------------------------------------------------------ small helpers
 
@@ -41,10 +41,14 @@ export const short = (a: string) => (a && a.length > 10 ? `${a.slice(0, 4)}…${
 
 export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-export function money(amount: number, lang: Lang): string {
+const STABLES = new Set(["USDC", "USDT"]);
+
+/** "400 USDC", "0,25 SOL". Notifications from before Airlock took other tokens carry no symbol: those were USDC. */
+export function money(amount: number, lang: Lang, symbol = "USDC"): string {
   const n = Number.isFinite(amount) ? amount : 0;
-  const s = n.toLocaleString(lang === "pl" ? "pl-PL" : "en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-  return `${s} USDC`;
+  const digits = STABLES.has(symbol) ? 2 : Math.abs(n) >= 1 ? 4 : 6;
+  const s = n.toLocaleString(lang === "pl" ? "pl-PL" : "en-US", { minimumFractionDigits: 0, maximumFractionDigits: digits });
+  return `${s} ${symbol}`;
 }
 
 export function timeLeft(secs: number, lang: Lang): string {
@@ -115,7 +119,7 @@ const who = (recipient: string, label?: string | null) => (label ? `${escapeHtml
 
 export function formatDecision(n: DecisionNotify, lang: Lang, webAppUrl: string, nowTs = Math.floor(Date.now() / 1000)): Message {
   const c = DECISION_COPY[n.decision];
-  const lines = [`${SYMBOL[c?.tone ?? "sky"]} <b>${escapeHtml(c ? c[lang] : n.decision)}</b>`, `${money(n.amount, lang)} → ${who(n.recipient, n.label)}`];
+  const lines = [`${SYMBOL[c?.tone ?? "sky"]} <b>${escapeHtml(c ? c[lang] : n.decision)}</b>`, `${money(n.amount, lang, n.symbol)} → ${who(n.recipient, n.label)}`];
   // the card headline is English; Polish chats get the hypothesis in Polish instead
   const reason = lang === "pl" && n.hypothesis && HYPOTHESIS_COPY[n.hypothesis] ? HYPOTHESIS_COPY[n.hypothesis].pl : n.headline;
   if (reason) lines.push(escapeHtml(reason));
@@ -128,7 +132,7 @@ export function formatStatus(n: StatusNotify, lang: Lang, webAppUrl: string): Me
   const head = n.type === "landed" ? `✓ <b>${VOCAB[lang].landed}</b>` : n.type === "returned" ? `↩ <b>${VOCAB[lang].returned}</b>` : `↩ <b>${STATUS_COPY.cancelled[lang]}</b>`;
   const sub = n.type === "landed" ? VOCAB[lang].landedSub : n.type === "returned" ? VOCAB[lang].returnedSub : VOCAB[lang].returnedSub;
   return {
-    text: [head, `${money(n.amount, lang)} → ${who(n.recipient, n.label)}`, sub].join("\n"),
+    text: [head, `${money(n.amount, lang, n.symbol)} → ${who(n.recipient, n.label)}`, sub].join("\n"),
     reply_markup: keyboard([[linkButton(T[lang].view, flightUrl(webAppUrl, n.pending))]]),
   };
 }
@@ -144,7 +148,7 @@ export function formatFlights(list: FlightLite[], lang: Lang, nowTs = Math.floor
   const inAir = list.filter((f) => f.status === "in_air").sort((a, b) => (b.createdTs ?? 0) - (a.createdTs ?? 0));
   if (!inAir.length) return T[lang].noFlights;
   const head = `<b>${VOCAB[lang].inAir}</b> (${inAir.length})`;
-  const rows = inAir.slice(0, 20).map((f) => `• ${money(f.amount, lang)} → ${who(f.recipient, f.label)} · ${T[lang].left} ${timeLeft(f.releaseTs - nowTs, lang)}`);
+  const rows = inAir.slice(0, 20).map((f) => `• ${money(f.amount, lang, f.symbol)} → ${who(f.recipient, f.label)} · ${T[lang].left} ${timeLeft(f.releaseTs - nowTs, lang)}`);
   return [head, ...rows].join("\n");
 }
 
@@ -152,7 +156,7 @@ export function formatFlights(list: FlightLite[], lang: Lang, nowTs = Math.floor
 
 export const TEXT = {
   pl: {
-    welcome: "Airlock chroni przelewy USDC do obcych osób: przez chwilę da się je cofnąć, a agent sprawdza odbiorcę na danych CoinGecko.\n\nŻeby dostawać tu powiadomienia, połącz Telegram w Airlock → Ustawienia.",
+    welcome: "Airlock chroni przelewy do obcych osób (SOL, USDC i inne tokeny): przez chwilę da się je cofnąć, a agent sprawdza odbiorcę na danych CoinGecko.\n\nŻeby dostawać tu powiadomienia, połącz Telegram w Airlock → Ustawienia.",
     linked: (o: string) => `Połączono z portfelem <code>${short(o)}</code>. Napiszę, gdy agent oceni przelew, gdy dotrze albo wróci do Ciebie.`,
     claimErr: { unknown: "Ten kod nie działa. Wygeneruj nowy w Airlock → Ustawienia.", used: "Ten kod był już użyty. Wygeneruj nowy w Airlock → Ustawienia.", expired: "Kod wygasł (ważny 15 minut). Wygeneruj nowy w Airlock → Ustawienia.", down: "Nie mogę teraz połączyć się z Airlock. Spróbuj za chwilę." },
     notLinked: "Ten czat nie jest połączony z żadnym portfelem. Połącz go w Airlock → Ustawienia.",
@@ -163,7 +167,7 @@ export const TEXT = {
     open: VOCAB.pl.boarding,
   },
   en: {
-    welcome: "Airlock protects USDC sends to strangers: for a while they stay reversible, and an AI agent checks the recipient on CoinGecko data.\n\nTo get notifications here, link Telegram in Airlock → Settings.",
+    welcome: "Airlock protects sends to strangers (SOL, USDC and other tokens): for a while they stay reversible, and an AI agent checks the recipient on CoinGecko data.\n\nTo get notifications here, link Telegram in Airlock → Settings.",
     linked: (o: string) => `Linked to wallet <code>${short(o)}</code>. I'll message you when the agent rates a send, when it arrives or comes back to you.`,
     claimErr: { unknown: "This code doesn't work. Create a new one in Airlock → Settings.", used: "This code was already used. Create a new one in Airlock → Settings.", expired: "The code expired (valid for 15 minutes). Create a new one in Airlock → Settings.", down: "Can't reach Airlock right now. Try again in a moment." },
     notLinked: "This chat isn't linked to a wallet. Link it in Airlock → Settings.",

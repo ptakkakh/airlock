@@ -26,5 +26,5 @@ export function notifyStatus(pending: string, status: FlightStatus, tx?: string 
   sent.add(key);
   const f = flights.get(pending);
   if (!f) return;
-  void notifyBot({ type: status, pending, owner: f.owner, recipient: f.recipient, amount: f.amount, tx: tx ?? null });
+  void notifyBot({ type: status, pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, tx: tx ?? null });
 }

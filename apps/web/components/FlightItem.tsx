@@ -30,7 +30,7 @@ const statusIcons = {
 } satisfies Record<FlightDto["status"], typeof Check>;
 
 export function FlightItem({ f }: { f: FlightDto }) {
-  const { usd, clock } = useT();
+  const { token, clock } = useT();
   const label = f.label?.trim();
   const StatusIcon = statusIcons[f.status];
   const tone = toneOf(f);
@@ -44,7 +44,7 @@ export function FlightItem({ f }: { f: FlightDto }) {
         <div className="grow">
           <div className="row between">
             <strong style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label || short(f.recipient)}</strong>
-            <strong className="num" style={{ fontSize: 15, color: f.status === "returned" || f.status === "cancelled" ? "var(--text-3)" : undefined }}>{usd(f.amount)} <small>USDC</small></strong>
+            <strong className="num" style={{ fontSize: 15, color: f.status === "returned" || f.status === "cancelled" ? "var(--text-3)" : undefined }}>{token(f.amount, f)} <small>{f.symbol}</small></strong>
           </div>
           <div className="row between" style={{ marginTop: 3 }}>
             <span className="muted num" style={{ fontSize: 13 }}>{clock(f.createdTs)}</span>
@@ -63,14 +63,14 @@ export function FlightItem({ f }: { f: FlightDto }) {
 
 /** A plain wallet transfer (e.g. sent from Phantom): visible here, but Airlock never held it. */
 export function WalletTransferItem({ w }: { w: import("@/lib/chain").WalletTransfer }) {
-  const { lang, usd, clock } = useT();
+  const { lang, token, clock } = useT();
   const pl = lang === "pl";
   const incoming = w.amount > 0;
   const title = w.airlock
     ? (incoming ? (pl ? "Z Airlock" : "From Airlock") : (pl ? "Do Airlock" : "Into Airlock"))
     : w.counterparty
     ? `${incoming ? (pl ? "Od " : "From ") : (pl ? "Do " : "To ")}${short(w.counterparty)}`
-    : incoming ? (pl ? "Otrzymane USDC" : "Received USDC") : (pl ? "Wysłane USDC" : "Sent USDC");
+    : incoming ? (pl ? `Otrzymane ${w.symbol}` : `Received ${w.symbol}`) : (pl ? `Wysłane ${w.symbol}` : `Sent ${w.symbol}`);
   return (
     <a href={solscanTx(w.sig)} target="_blank" rel="noreferrer" className="list-item wallet-item" style={{ display: "block" }}>
       <div className="row">
@@ -78,7 +78,7 @@ export function WalletTransferItem({ w }: { w: import("@/lib/chain").WalletTrans
         <div className="grow">
           <div className="row between">
             <strong style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</strong>
-            <strong className="num" style={{ fontSize: 15 }}>{incoming ? "+" : "−"}{usd(Math.abs(w.amount))} <small>USDC</small></strong>
+            <strong className="num" style={{ fontSize: 15 }}>{incoming ? "+" : "−"}{token(Math.abs(w.amount), w)} <small>{w.symbol}</small></strong>
           </div>
           <div className="row between" style={{ marginTop: 3 }}>
             <span className="muted num" style={{ fontSize: 13 }}>{w.ts ? clock(w.ts) : ""}</span>

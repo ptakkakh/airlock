@@ -10,18 +10,13 @@ use anchor_spl::token_interface::{
 
 declare_id!("toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3");
 
-pub const USDC: Pubkey = pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
-pub const USDT: Pubkey = pubkey!("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB");
+/// Wrapped SOL. A send of SOL waits as wSOL and is unwrapped straight into the recipient's wallet.
+pub const NATIVE_MINT: Pubkey = pubkey!("So11111111111111111111111111111111111111112");
 
-#[cfg(not(feature = "devnet"))]
-pub const ALLOWED_MINTS: [Pubkey; 2] = [USDC, USDT];
-
-/// Test build: our own 6-decimals test mint + Circle's devnet USDC.
-#[cfg(feature = "devnet")]
-pub const ALLOWED_MINTS: [Pubkey; 2] = [
-    pubkey!("HMr2Rb7H2xjjXdTBFYKTFjmEk74fPqo98AQbZcqUC6QW"),
-    pubkey!("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"),
-];
+/// Any token of the classic SPL Token program is accepted, plus SOL (as wSOL). Token-2022 is not:
+/// its extensions (permanent delegate, transfer hooks, transfer fees, required memos) could take
+/// the money out of the escrow or block its return, which would break the promise above.
+pub const CLASSIC_TOKEN_PROGRAM: Pubkey = pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 
 /// Upper bound for the owner's max window: 7 days.
 pub const MAX_WINDOW: i64 = 7 * 24 * 3600;
@@ -59,6 +54,10 @@ pub mod airlock {
         require!(amount > 0, E::ZeroAmount);
         require!(kind <= 1, E::BadKind);
         require!(ctx.accounts.vault_ata.amount >= amount, E::InsufficientFunds);
+        // SOL is delivered as lamports: a brand-new recipient must end up rent-exempt, or release could never succeed
+        if ctx.accounts.mint.key() == NATIVE_MINT {
+            require!(amount >= Rent::get()?.minimum_balance(0), E::AmountTooSmall);
+        }
 
         let v = &mut ctx.accounts.vault;
         let p = &mut ctx.accounts.pending;
@@ -176,20 +175,50 @@ pub mod airlock {
         Ok(())
     }
 
-    /// Anyone (crank): after release_ts, deliver to the recipient's token account.
+    /// Anyone (crank): after release_ts, deliver to the recipient. Tokens go to the recipient's
+    /// associated token account (the crank creates it first if needed); SOL goes straight to the wallet.
     pub fn release(ctx: Context<Release>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let p = &ctx.accounts.pending;
         require!(now >= p.release_ts, E::TooEarly);
-        let (pending_key, amount, recipient) = (p.key(), p.amount, p.recipient_owner);
-        move_and_close(
-            &ctx.accounts.token_program,
-            &ctx.accounts.mint,
-            &ctx.accounts.escrow,
-            &ctx.accounts.recipient_ata.to_account_info(),
-            &ctx.accounts.pending,
-            &ctx.accounts.owner_rent.to_account_info(),
-        )?;
+        let (pending_key, recipient) = (p.key(), p.recipient_owner);
+        let amount = ctx.accounts.escrow.amount;
+        if ctx.accounts.mint.key() == NATIVE_MINT {
+            // closing a wSOL account hands over all its lamports (amount + rent): collect them in the
+            // pending account, pay the recipient the amount, and the rent goes back to the owner on close
+            let (vault, nonce, bump) = (p.vault, p.nonce.to_le_bytes(), p.bump);
+            let seeds: &[&[&[u8]]] = &[&[b"pending", vault.as_ref(), nonce.as_ref(), &[bump]]];
+            token_interface::close_account(
+                CpiContext::new(
+                    ctx.accounts.token_program.key(),
+                    CloseAccount {
+                        account: ctx.accounts.escrow.to_account_info(),
+                        destination: ctx.accounts.pending.to_account_info(),
+                        authority: ctx.accounts.pending.to_account_info(),
+                    },
+                )
+                .with_signer(seeds),
+            )?;
+            let from = ctx.accounts.pending.to_account_info();
+            let to = ctx.accounts.recipient_owner.to_account_info();
+            **from.try_borrow_mut_lamports()? = from.lamports().checked_sub(amount).ok_or(E::Overflow)?;
+            **to.try_borrow_mut_lamports()? = to.lamports().checked_add(amount).ok_or(E::Overflow)?;
+        } else {
+            let expected = anchor_spl::associated_token::get_associated_token_address_with_program_id(
+                &recipient,
+                &ctx.accounts.mint.key(),
+                &ctx.accounts.token_program.key(),
+            );
+            require_keys_eq!(ctx.accounts.recipient_ata.key(), expected, E::BadRecipientAccount);
+            move_and_close(
+                &ctx.accounts.token_program,
+                &ctx.accounts.mint,
+                &ctx.accounts.escrow,
+                &ctx.accounts.recipient_ata.to_account_info(),
+                &ctx.accounts.pending,
+                &ctx.accounts.owner_rent.to_account_info(),
+            )?;
+        }
         emit!(Released { pending: pending_key, recipient_owner: recipient, amount, cranker: ctx.accounts.cranker.key() });
         Ok(())
     }
@@ -299,16 +328,14 @@ pub struct CreatePending<'info> {
     pub owner: Signer<'info>,
     #[account(mut, seeds = [b"vault", owner.key().as_ref()], bump = vault.bump, has_one = owner)]
     pub vault: Account<'info, Vault>,
-    #[account(
-        constraint = ALLOWED_MINTS.contains(&mint.key()) @ E::MintNotAllowed,
-        constraint = mint.decimals == 6 @ E::MintNotAllowed,
-    )]
+    #[account(constraint = *mint.to_account_info().owner == CLASSIC_TOKEN_PROGRAM @ E::UnsupportedToken)]
     pub mint: InterfaceAccount<'info, Mint>,
     #[account(mut, associated_token::mint = mint, associated_token::authority = vault,
               associated_token::token_program = token_program)]
     pub vault_ata: InterfaceAccount<'info, TokenAccount>,
-    /// CHECK: any wallet chosen by the owner; cannot be the vault PDA itself
-    #[account(constraint = recipient_owner.key() != vault.key() @ E::BadRecipient)]
+    /// CHECK: any wallet chosen by the owner; cannot be the vault PDA itself, nor a program
+    /// (an executable account cannot receive SOL, so the send could never land)
+    #[account(constraint = recipient_owner.key() != vault.key() && !recipient_owner.executable @ E::BadRecipient)]
     pub recipient_owner: UncheckedAccount<'info>,
     #[account(init, payer = owner, space = 8 + Pending::INIT_SPACE,
               seeds = [b"pending", vault.key().as_ref(), &vault.next_nonce.to_le_bytes()], bump)]
@@ -316,9 +343,7 @@ pub struct CreatePending<'info> {
     #[account(init, payer = owner, associated_token::mint = mint, associated_token::authority = pending,
               associated_token::token_program = token_program)]
     pub escrow: InterfaceAccount<'info, TokenAccount>,
-    #[account(init_if_needed, payer = owner, associated_token::mint = mint,
-              associated_token::authority = recipient_owner, associated_token::token_program = token_program)]
-    pub recipient_ata: InterfaceAccount<'info, TokenAccount>,
+    #[account(address = CLASSIC_TOKEN_PROGRAM @ E::UnsupportedToken)]
     pub token_program: Interface<'info, TokenInterface>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
@@ -364,18 +389,18 @@ pub struct Release<'info> {
     /// CHECK: rent goes back to the vault owner
     #[account(mut, address = vault.owner @ E::Unauthorized)]
     pub owner_rent: UncheckedAccount<'info>,
-    /// CHECK: checked against Pending.recipient_owner via has_one
+    /// CHECK: checked against Pending.recipient_owner via has_one; receives the lamports of a SOL send
+    #[account(mut)]
     pub recipient_owner: UncheckedAccount<'info>,
     pub mint: InterfaceAccount<'info, Mint>,
     #[account(mut, associated_token::mint = mint, associated_token::authority = pending,
               associated_token::token_program = token_program)]
     pub escrow: InterfaceAccount<'info, TokenAccount>,
-    #[account(init_if_needed, payer = cranker, associated_token::mint = mint,
-              associated_token::authority = recipient_owner, associated_token::token_program = token_program)]
-    pub recipient_ata: InterfaceAccount<'info, TokenAccount>,
+    /// CHECK: tokens: must be the recipient's associated token account (checked in the handler);
+    /// SOL: unused, pass the recipient wallet again
+    #[account(mut)]
+    pub recipient_ata: UncheckedAccount<'info>,
     pub token_program: Interface<'info, TokenInterface>,
-    pub associated_token_program: Program<'info, AssociatedToken>,
-    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -455,8 +480,8 @@ pub enum E {
     BadKind,
     #[msg("vault balance too low")]
     InsufficientFunds,
-    #[msg("only USDC/USDT (6 decimals) are accepted")]
-    MintNotAllowed,
+    #[msg("only SOL and classic SPL tokens are accepted")]
+    UnsupportedToken,
     #[msg("recipient cannot be the vault")]
     BadRecipient,
     #[msg("window already closed")]
@@ -475,4 +500,8 @@ pub enum E {
     TooEarly,
     #[msg("overflow")]
     Overflow,
+    #[msg("a SOL send must cover the rent-exempt minimum")]
+    AmountTooSmall,
+    #[msg("recipient token account is not the recipient's associated account")]
+    BadRecipientAccount,
 }

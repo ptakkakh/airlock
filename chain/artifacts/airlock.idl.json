@@ -115,7 +115,10 @@
           }
         },
         {
-          "name": "recipient_owner"
+          "name": "recipient_owner",
+          "docs": [
+            "(an executable account cannot receive SOL, so the send could never land)"
+          ]
         },
         {
           "name": "pending",
@@ -204,64 +207,8 @@
           }
         },
         {
-          "name": "recipient_ata",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "account",
-                "path": "recipient_owner"
-              },
-              {
-                "kind": "account",
-                "path": "token_program"
-              },
-              {
-                "kind": "account",
-                "path": "mint"
-              }
-            ],
-            "program": {
-              "kind": "const",
-              "value": [
-                140,
-                151,
-                37,
-                143,
-                78,
-                36,
-                137,
-                241,
-                187,
-                61,
-                16,
-                41,
-                20,
-                142,
-                13,
-                131,
-                11,
-                90,
-                19,
-                153,
-                218,
-                255,
-                16,
-                132,
-                4,
-                142,
-                123,
-                216,
-                219,
-                233,
-                248,
-                89
-              ]
-            }
-          }
-        },
-        {
-          "name": "token_program"
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         },
         {
           "name": "associated_token_program",
@@ -577,7 +524,8 @@
     {
       "name": "release",
       "docs": [
-        "Anyone (crank): after release_ts, deliver to the recipient's token account."
+        "Anyone (crank): after release_ts, deliver to the recipient. Tokens go to the recipient's",
+        "associated token account (the crank creates it first if needed); SOL goes straight to the wallet."
       ],
       "discriminator": [
         253,
@@ -611,6 +559,7 @@
         },
         {
           "name": "recipient_owner",
+          "writable": true,
           "relations": [
             "pending"
           ]
@@ -680,71 +629,13 @@
         },
         {
           "name": "recipient_ata",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "account",
-                "path": "recipient_owner"
-              },
-              {
-                "kind": "account",
-                "path": "token_program"
-              },
-              {
-                "kind": "account",
-                "path": "mint"
-              }
-            ],
-            "program": {
-              "kind": "const",
-              "value": [
-                140,
-                151,
-                37,
-                143,
-                78,
-                36,
-                137,
-                241,
-                187,
-                61,
-                16,
-                41,
-                20,
-                142,
-                13,
-                131,
-                11,
-                90,
-                19,
-                153,
-                218,
-                255,
-                16,
-                132,
-                4,
-                142,
-                123,
-                216,
-                219,
-                233,
-                248,
-                89
-              ]
-            }
-          }
+          "docs": [
+            "SOL: unused, pass the recipient wallet again"
+          ],
+          "writable": true
         },
         {
           "name": "token_program"
-        },
-        {
-          "name": "associated_token_program",
-          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
-        },
-        {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
@@ -1024,8 +915,8 @@
     },
     {
       "code": 6004,
-      "name": "MintNotAllowed",
-      "msg": "only USDC/USDT (6 decimals) are accepted"
+      "name": "UnsupportedToken",
+      "msg": "only SOL and classic SPL tokens are accepted"
     },
     {
       "code": 6005,
@@ -1071,6 +962,16 @@
       "code": 6013,
       "name": "Overflow",
       "msg": "overflow"
+    },
+    {
+      "code": 6014,
+      "name": "AmountTooSmall",
+      "msg": "a SOL send must cover the rent-exempt minimum"
+    },
+    {
+      "code": 6015,
+      "name": "BadRecipientAccount",
+      "msg": "recipient token account is not the recipient's associated account"
     }
   ],
   "types": [

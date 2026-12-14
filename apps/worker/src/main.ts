@@ -14,6 +14,7 @@ import { enqueue, isBusy } from "./agent.js";
 import { startListener, upsertFromChain } from "./listener.js";
 import { startCrank } from "./crank.js";
 import { faucet } from "./faucet.js";
+import { tokenQuotes } from "./tokens.js";
 import { samplerWanted, startSampler } from "./sampler.js";
 import { conn, topUpLocal } from "./chain.js";
 
@@ -41,7 +42,7 @@ function banner() {
 async function main() {
   banner();
   const app = createApp({
-    enqueue, isBusy, upsertFromChain, faucet,
+    enqueue, isBusy, upsertFromChain, faucet, tokens: tokenQuotes,
     status: () => ({ ...flags }),
   });
   serve({ fetch: app.fetch, port: WORKER_PORT }, (info) => console.log(`  API listening on http://localhost:${info.port}`));

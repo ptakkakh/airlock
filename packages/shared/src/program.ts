@@ -9,7 +9,7 @@ import {
   TransactionInstruction,
   type AccountMeta,
 } from "@solana/web3.js";
-import { ASSOCIATED_TOKEN_PROGRAM_ID, MEMO_PROGRAM_ID, TOKEN_PROGRAM_ID } from "./constants.js";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, MEMO_PROGRAM_ID, NATIVE_MINT, TOKEN_PROGRAM_ID } from "./constants.js";
 
 const te = new TextEncoder();
 export const disc = (ns: "global" | "account" | "event", name: string) => sha256(te.encode(`${ns}:${name}`)).slice(0, 8);
@@ -36,6 +36,8 @@ export const EV = {
 
 const TOKEN = new PublicKey(TOKEN_PROGRAM_ID);
 const ATA_PROGRAM = new PublicKey(ASSOCIATED_TOKEN_PROGRAM_ID);
+const WSOL = new PublicKey(NATIVE_MINT);
+export const isNativeMint = (mint: PublicKey | string) => (typeof mint === "string" ? mint : mint.toBase58()) === NATIVE_MINT;
 
 // ---------------------------------------------------------------- tiny borsh
 
@@ -172,7 +174,6 @@ export function ixCreatePending(programId: PublicKey, a: { owner: PublicKey; min
       m(a.recipient, false, false),
       m(pending, false, true),
       m(ata(pending, a.mint), false, true),
-      m(ata(a.recipient, a.mint), false, true),
       m(TOKEN, false, false),
       m(ATA_PROGRAM, false, false),
       m(SystemProgram.programId, false, false),
@@ -207,6 +208,8 @@ export function ixRefund(programId: PublicKey, a: { signer: PublicKey; vault: Pu
   });
 }
 
+/** Deliver after release_ts. Tokens need the recipient's ATA to exist (prepend `ixCreateAtaIdempotent`);
+ *  SOL is unwrapped straight into the recipient's wallet. */
 export function ixRelease(programId: PublicKey, a: { cranker: PublicKey; vault: PublicKey; owner: PublicKey; pending: PublicKey; recipient: PublicKey; mint: PublicKey }) {
   return new TransactionInstruction({
     programId,
@@ -215,13 +218,11 @@ export function ixRelease(programId: PublicKey, a: { cranker: PublicKey; vault: 
       m(a.vault, false, false),
       m(a.pending, false, true),
       m(a.owner, false, true),
-      m(a.recipient, false, false),
+      m(a.recipient, false, true),
       m(a.mint, false, false),
       m(ata(a.pending, a.mint), false, true),
-      m(ata(a.recipient, a.mint), false, true),
+      m(isNativeMint(a.mint) ? a.recipient : ata(a.recipient, a.mint), false, true),
       m(TOKEN, false, false),
-      m(ATA_PROGRAM, false, false),
-      m(SystemProgram.programId, false, false),
     ],
     data: Buffer.from(IX.release),
   });
@@ -253,6 +254,21 @@ export function ixTransferChecked(a: { source: PublicKey; mint: PublicKey; dest:
   });
 }
 
+/** SPL `SyncNative`: after lamports are sent to a wSOL account, make its token balance match. */
+export function ixSyncNative(account: PublicKey) {
+  return new TransactionInstruction({ programId: TOKEN, keys: [m(account, false, true)], data: Buffer.from([17]) });
+}
+
+/** Move `lamports` of SOL into `owner`'s wSOL account (created if missing), all in the caller's transaction. */
+export function ixsWrapSol(payer: PublicKey, owner: PublicKey, lamports: bigint) {
+  const dest = ata(owner, WSOL);
+  return [
+    ixCreateAtaIdempotent(payer, owner, WSOL),
+    SystemProgram.transfer({ fromPubkey: payer, toPubkey: dest, lamports }),
+    ixSyncNative(dest),
+  ];
+}
+
 export function ixMemo(text: string, signer?: PublicKey) {
   return new TransactionInstruction({
     programId: new PublicKey(MEMO_PROGRAM_ID),
@@ -262,9 +278,9 @@ export function ixMemo(text: string, signer?: PublicKey) {
 }
 
 export const AIRLOCK_ERRORS: Record<number, string> = {
-  6000: "BadSettings", 6001: "ZeroAmount", 6002: "BadKind", 6003: "InsufficientFunds", 6004: "MintNotAllowed",
+  6000: "BadSettings", 6001: "ZeroAmount", 6002: "BadKind", 6003: "InsufficientFunds", 6004: "UnsupportedToken",
   6005: "BadRecipient", 6006: "WindowClosed", 6007: "SelfWithdrawal", 6008: "BadTs", 6009: "NoEvidence",
-  6010: "Unauthorized", 6011: "NotAPerson", 6012: "TooEarly", 6013: "Overflow",
+  6010: "Unauthorized", 6011: "NotAPerson", 6012: "TooEarly", 6013: "Overflow", 6014: "AmountTooSmall", 6015: "BadRecipientAccount",
 };
 
 export const toHex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");

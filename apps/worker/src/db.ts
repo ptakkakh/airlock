@@ -24,12 +24,16 @@ CREATE TABLE IF NOT EXISTS tg_chats (chat_id TEXT PRIMARY KEY, lang TEXT);
 CREATE TABLE IF NOT EXISTS sampler (recipient TEXT PRIMARY KEY, seen_at INTEGER, decision TEXT, hypothesis TEXT, evaluated_at INTEGER, reviewed TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 `);
+// Airlock started as USDC-only: rows from that time are USDC with 6 decimals.
+for (const col of ["symbol TEXT DEFAULT 'USDC'", "decimals INTEGER DEFAULT 6"]) {
+  try { db.exec(`ALTER TABLE flights ADD COLUMN ${col}`); } catch { /* already there */ }
+}
 
 type Row = Record<string, any>;
 
 export function rowToDto(r: Row): FlightDto {
   return {
-    pending: r.pending, vault: r.vault, owner: r.owner, recipient: r.recipient, mint: r.mint, amount: r.amount, nonce: r.nonce,
+    pending: r.pending, vault: r.vault, owner: r.owner, recipient: r.recipient, mint: r.mint, symbol: r.symbol ?? "USDC", decimals: r.decimals ?? 6, amount: r.amount, nonce: r.nonce,
     createdTs: r.created_ts, floorTs: r.floor_ts, maxTs: r.max_ts, releaseTs: r.release_ts, isSelf: !!r.is_self, kind: r.kind,
     status: r.status, decision: r.decision, evidenceHash: r.evidence_hash, card: r.card ? (JSON.parse(r.card) as ExplanationCard) : null,
     label: r.label, lastTx: r.last_tx, updatedAt: r.updated_at,
@@ -38,10 +42,10 @@ export function rowToDto(r: Row): FlightDto {
 
 export const flights = {
   upsert(f: Omit<FlightDto, "decision" | "evidenceHash" | "card" | "label" | "lastTx" | "updatedAt"> & { lastTx?: string | null }) {
-    db.prepare(`INSERT INTO flights (pending, vault, owner, recipient, mint, amount, nonce, created_ts, floor_ts, max_ts, release_ts, is_self, kind, status, last_tx, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    db.prepare(`INSERT INTO flights (pending, vault, owner, recipient, mint, symbol, decimals, amount, nonce, created_ts, floor_ts, max_ts, release_ts, is_self, kind, status, last_tx, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(pending) DO UPDATE SET release_ts=excluded.release_ts, updated_at=excluded.updated_at`)
-      .run(f.pending, f.vault, f.owner, f.recipient, f.mint, f.amount, f.nonce, f.createdTs, f.floorTs, f.maxTs, f.releaseTs, f.isSelf ? 1 : 0, f.kind, f.status, f.lastTx ?? null, now());
+      .run(f.pending, f.vault, f.owner, f.recipient, f.mint, f.symbol, f.decimals, f.amount, f.nonce, f.createdTs, f.floorTs, f.maxTs, f.releaseTs, f.isSelf ? 1 : 0, f.kind, f.status, f.lastTx ?? null, now());
   },
   get(pending: string): FlightDto | null {
     const r = db.prepare("SELECT * FROM flights WHERE pending = ?").get(pending) as Row | undefined;

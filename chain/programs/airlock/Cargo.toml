@@ -15,7 +15,8 @@ no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
-# test mints (localnet/devnet). Never enable for a mainnet build.
+# Kept so existing build scripts still pass `--features devnet`. Since Airlock takes SOL and any
+# classic SPL token, the devnet and mainnet builds are the same program.
 devnet = []
 
 [dependencies]

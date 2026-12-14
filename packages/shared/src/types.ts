@@ -22,7 +22,7 @@ export interface Transfer {
   ts: number; // unix seconds
   direction: "in" | "out";
   token: string;
-  amount: number; // token units (stablecoins ≈ USD)
+  amount: number; // whole tokens (e.g. 0.25 SOL), not dollars
   usd: number; // USD value (price lookup for non-stables)
   fromOwner: string;
   toOwner: string;
@@ -178,6 +178,9 @@ export interface FlightDto {
   owner: string;
   recipient: string;
   mint: string;
+  /** e.g. "SOL", "USDC"; a short mint address for a token nobody has named */
+  symbol: string;
+  decimals: number;
   amount: number; // token units
   nonce: number;
   createdTs: number;

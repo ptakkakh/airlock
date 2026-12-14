@@ -12,7 +12,7 @@ import { short, until } from "@/lib/format";
 // Public status page for the recipient. No wallet, no jargon: when does my money arrive?
 export default function Arrivals({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { t, clock, usd } = useT();
+  const { t, clock, token } = useT();
   const [f, setF] = useState<FlightDto | null>(null);
   const [err, setErr] = useState(false);
   const [now, setNow] = useState(0);
@@ -40,7 +40,7 @@ export default function Arrivals({ params }: { params: Promise<{ id: string }> }
             <span className={`chip ${tone}`}>{word}</span>
             <span className="muted num" style={{ fontSize: 13 }}>{now ? clock(now) : "—"}</span>
           </div>
-          <div className="status__amount num">{f ? usd(f.amount) : "—"}<small>USDC</small></div>
+          <div className="status__amount num">{f ? token(f.amount, f) : "—"}{f && <small>{f.symbol}</small>}</div>
           <div className="muted" style={{ fontSize: 14 }}>{t("to")} <span className="mono">{f ? short(f.recipient, 6) : "—"}</span></div>
           {f && <div style={{ marginTop: 18 }}><FlightPath {...f} /></div>}
           {f && (

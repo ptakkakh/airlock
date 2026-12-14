@@ -27,6 +27,8 @@ export interface ApiDeps {
   isBusy(pending: string): boolean;
   upsertFromChain(pending: string, sig?: string): Promise<{ found: boolean; isNew: boolean }>;
   faucet(owner: PublicKey): Promise<{ ok: boolean; sig?: string }>;
+  /** names, decimals and USD prices of mints (the wallet shows tokens nobody hard-coded) */
+  tokens?(mints: string[]): Promise<unknown[]>;
   status(): Record<string, unknown>;
 }
 
@@ -151,6 +153,12 @@ export function createApp(deps: ApiDeps) {
   });
 
   app.get("/radar", (c) => c.json(radarSummary()));
+
+  app.get("/tokens", async (c) => {
+    const mints = [...new Set((c.req.query("mints") ?? "").split(",").map((s) => s.trim()).filter(Boolean))];
+    if (!mints.length || mints.length > 30 || !mints.every(isPk)) return c.json({ error: "mints must be 1–30 comma-separated Solana addresses" }, 400);
+    return c.json(deps.tokens ? await deps.tokens(mints) : []);
+  });
 
   // per-wallet agent model / own OpenRouter key; changes are signed by the wallet (verified in llm.ts)
   app.get("/agent-settings", (c) => {

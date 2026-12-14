@@ -1,17 +1,15 @@
 // Cluster connection + helpers to read Pending accounts and send agent / crank transactions.
 
 import { Connection, PublicKey, Transaction, sendAndConfirmTransaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
-import { AIRLOCK_ERRORS, decodePending, decodeVault, isPendingAccount, toHex, type FlightDto, type PendingAccount } from "@airlock/shared";
+import { AIRLOCK_ERRORS, decodePending, decodeVault, fromUnits, isPendingAccount, toHex, type FlightDto, type PendingAccount, type TokenInfo } from "@airlock/shared";
 import { PROGRAM_ID, RPC_URL, RPC_WS_URL } from "./env.js";
 
 export const conn = new Connection(RPC_URL, { commitment: "confirmed", wsEndpoint: RPC_WS_URL });
 
-export const STABLE_DECIMALS = 6;
-
-export function pendingToFlight(pending: string, p: PendingAccount): Omit<FlightDto, "decision" | "evidenceHash" | "card" | "label" | "lastTx" | "updatedAt"> {
+export function pendingToFlight(pending: string, p: PendingAccount, token: TokenInfo): Omit<FlightDto, "decision" | "evidenceHash" | "card" | "label" | "lastTx" | "updatedAt"> {
   return {
     pending, vault: p.vault.toBase58(), owner: p.owner.toBase58(), recipient: p.recipientOwner.toBase58(), mint: p.mint.toBase58(),
-    amount: Number(p.amount) / 10 ** STABLE_DECIMALS, nonce: Number(p.nonce), createdTs: p.createdTs, floorTs: p.floorTs, maxTs: p.maxTs,
+    symbol: token.symbol, decimals: token.decimals, amount: fromUnits(p.amount, token.decimals), nonce: Number(p.nonce), createdTs: p.createdTs, floorTs: p.floorTs, maxTs: p.maxTs,
     releaseTs: p.releaseTs, isSelf: p.isSelf, kind: p.kind, status: "in_air",
   };
 }
