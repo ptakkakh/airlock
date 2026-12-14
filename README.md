@@ -76,6 +76,28 @@ Every decision has an evidence file. Its SHA-256 is on-chain, in the pending acc
 
 ## How it works
 
+The whole flow, from connecting a wallet to the money arriving or coming back:
+
+```mermaid
+flowchart TD
+  A([Connect a wallet]) --> B["Set your limits once<br/>shortest and longest wait<br/><code>init_vault</code>"]
+  B --> C["Send: SOL or a token, recipient,<br/>person or business"]
+  C --> D["One signature: top-up + <code>create_pending</code><br/>the money waits in a Solana PDA"]
+  D --> R(["Recipient gets a public page:<br/>when it arrives"])
+  D --> E{{"Agent checks the recipient<br/>up to 20 CoinGecko calls"}}
+  E -->|"ordinary history (gate S)"| F["Wait cut to your floor<br/><code>shorten</code>"]
+  E -->|"looks like a shop or freelancer"| HF["Wait cut in half<br/><code>shorten</code>"]
+  E -->|"data missing or stale (gate D)<br/>or anything else"| H["Full wait"]
+  E -->|"mule pattern, sent to a person (gate R1)"| P["Held, checked again<br/>10+ min later"]
+  P -->|"still a mule"| G["Returned to you<br/><code>refund</code>"]
+  P -->|"not any more"| H
+  H -. "re-checked while it waits" .-> E
+  F & HF & H --> I["Timer ends: the crank calls <code>release</code>"]
+  I --> J([In the recipient's wallet])
+  D -. "you press Cancel, any time before release" .-> K([Back in your Airlock account])
+  G --> K
+```
+
 | | A normal transfer | With Airlock |
 |---|---|---|
 | **You press send** | The money is gone | It waits in a Solana program (PDA) |

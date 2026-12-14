@@ -76,6 +76,28 @@ Każda decyzja ma plik dowodów. Jego SHA-256 jest na Solanie, w koncie przelewu
 
 ## Jak to działa
 
+Cały przepływ, od podłączenia portfela do dotarcia pieniędzy albo ich powrotu:
+
+```mermaid
+flowchart TD
+  A([Podłączasz portfel]) --> B["Raz ustawiasz limity<br/>najkrótsze i najdłuższe czekanie<br/><code>init_vault</code>"]
+  B --> C["Wysyłasz: SOL albo token, odbiorca,<br/>osoba albo firma"]
+  C --> D["Jeden podpis: dopłata + <code>create_pending</code><br/>pieniądze czekają w PDA na Solanie"]
+  D --> R(["Odbiorca dostaje publiczną stronę:<br/>kiedy dotrą"])
+  D --> E{{"Agent sprawdza odbiorcę<br/>do 20 zapytań do CoinGecko"}}
+  E -->|"zwyczajna historia (bramka S)"| F["Czekanie skrócone do minimum<br/><code>shorten</code>"]
+  E -->|"wygląda na sklep albo freelancera"| HF["Czekanie skrócone o połowę<br/><code>shorten</code>"]
+  E -->|"brak lub stare dane (bramka D)<br/>albo cokolwiek innego"| H["Pełne czekanie"]
+  E -->|"wzorzec słupa, przelew do osoby (bramka R1)"| P["Wstrzymane, ponowne sprawdzenie<br/>po 10+ min"]
+  P -->|"nadal słup"| G["Wraca do Ciebie<br/><code>refund</code>"]
+  P -->|"już nie"| H
+  H -. "sprawdzane ponownie w trakcie" .-> E
+  F & HF & H --> I["Koniec czasu: crank wywołuje <code>release</code>"]
+  I --> J([Na portfelu odbiorcy])
+  D -. "klikasz Cofnij, w każdej chwili przed wypłatą" .-> K([Z powrotem na Twoim koncie Airlock])
+  G --> K
+```
+
 | | Zwykły przelew | Z Airlock |
 |---|---|---|
 | **Klikasz „wyślij”** | Pieniądze znikają | Czekają w programie na Solanie (PDA) |
