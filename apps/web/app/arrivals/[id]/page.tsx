@@ -8,6 +8,7 @@ import { FlightPath } from "@/components/FlightPath";
 import { api } from "@/lib/api";
 import { LangToggle, useT } from "@/lib/i18n";
 import { short, until } from "@/lib/format";
+import { useChainNow } from "@/lib/clock";
 
 // Public status page for the recipient. No wallet, no jargon: when does my money arrive?
 export default function Arrivals({ params }: { params: Promise<{ id: string }> }) {
@@ -15,13 +16,12 @@ export default function Arrivals({ params }: { params: Promise<{ id: string }> }
   const { t, clock, token } = useT();
   const [f, setF] = useState<FlightDto | null>(null);
   const [err, setErr] = useState(false);
-  const [now, setNow] = useState(0);
+  const now = useChainNow();
   useEffect(() => {
     const load = () => api.flight(id).then((x) => { setF(x); setErr(false); }).catch(() => setErr(true));
-    setNow(Date.now() / 1000);
     load();
-    const a = setInterval(load, 10000), b = setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => { clearInterval(a); clearInterval(b); };
+    const a = setInterval(load, 10000);
+    return () => clearInterval(a);
   }, [id]);
 
   const tone = !f ? "chip--plain" : f.status === "landed" ? "chip--good" : f.status === "in_air" ? "" : "chip--bad";

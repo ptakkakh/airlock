@@ -16,6 +16,7 @@ import { AssetTabs, useAssetChoice } from "@/components/AssetPicker";
 import { isNativeMint } from "@airlock/shared";
 import { useT, type Key } from "@/lib/i18n";
 import { isStable, short } from "@/lib/format";
+import { chainNow } from "@/lib/clock";
 import { api } from "@/lib/api";
 import { haptic, useMainButton } from "@/lib/telegram";
 
@@ -100,7 +101,7 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
       if (!asset) return;
       const r = await actions.takeOff(new PublicKey(recipient), amount, home ? 0 : kind, asset);
       haptic("success"); sound("success");
-      setDone({ ...r, at: Math.floor(Date.now() / 1000) });
+      setDone({ ...r, at: Math.floor(chainNow()) });
       commitStep(3);
       api.announce(r.pending, r.sig).catch(() => {});
       if ((label || contact) && publicKey) api.label(r.pending, label, publicKey.toBase58(), contact || undefined).catch(() => {});
@@ -163,10 +164,12 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
           <div className="amount-display">
             <AssetTabs assets={choices} value={asset.mint} onChange={pick} balance={(a) => (home ? a.vault : spendable(a) + a.vault)} label={t("asset")} />
             <div className="amount-display__value num">{amount.replace(".", decimal)}<span className="cur">{sym}</span></div>
+            {/* the dollar value of what is typed, right under it; the line stays for every non-dollar token so the keypad never jumps */}
+            {usdValue !== null && <div className="amount-display__usd num">{val > 0 ? `${t("approxUsd")} $${usd(usdValue)}` : "\u00a0"}</div>}
             <div className="amount-display__sub num">
               {tooMuch ? <span style={{ color: "var(--return)" }}>{home ? t("insufficientParked") : t("insufficient")}</span>
                 : tooSmall ? <span style={{ color: "var(--return)" }}>{t("minSol")}</span>
-                : <>{t("availableToSend")}: {token(available, asset)} {sym}{usdValue !== null && val > 0 ? ` · ${t("approxUsd")} $${usd(usdValue)}` : ""}</>}
+                : <>{t("availableToSend")}: {token(available, asset)} {sym}</>}
             </div>
             {native && !home && <div className="value-note">{t("solReserve")}</div>}
           </div>

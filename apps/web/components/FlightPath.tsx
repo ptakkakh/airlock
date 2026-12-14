@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useChainNow } from "@/lib/clock";
 import { Jet } from "./icons";
 import { until } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -17,11 +17,7 @@ export function FlightPath(props: {
   compact?: boolean;
 }) {
   const { t, clock } = useT();
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => clearInterval(id);
-  }, []);
+  const now = useChainNow();
 
   const { createdTs, floorTs, maxTs, releaseTs, status } = props;
   // once it has landed the whole track is the trip that happened; before that, the scale is the longest possible wait

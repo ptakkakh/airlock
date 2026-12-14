@@ -30,6 +30,8 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState<null | "back" | "recheck">(null);
   const [msg, setMsg] = useState<Key | null>(null);
+  // the cancel button asks once, in the page: a browser confirm() is blocked inside Telegram and some wallets' browsers
+  const [confirming, setConfirming] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -76,13 +78,24 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
         {f.status === "in_air" && isOwner && (
           <>
           <Reveal>{wantCancel && <div className="note" style={{ marginTop: 16 }}>{t("cancelHint")}</div>}</Reveal>
+          {confirming ? (
+            <div className="cancel-confirm" role="alertdialog" aria-labelledby="cancel-confirm-q" style={{ marginTop: wantCancel ? 10 : 18 }}>
+              <p id="cancel-confirm-q">{t("turnBackConfirm")}</p>
+              <div className="row" style={{ gap: 10 }}>
+                <button className="btn btn--danger grow" disabled={busy !== null} autoFocus
+                  onClick={async () => {
+                    setBusy("back"); setMsg(null);
+                    try { await actions.turnBack(f); haptic("warning"); sound("return"); await load(); setMsg("returned"); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); setConfirming(false); }
+                  }}>
+                  <Return /> {busy === "back" ? "…" : t("turnBackYes")}
+                </button>
+                <button className="btn btn--soft" disabled={busy !== null} onClick={() => setConfirming(false)}>{t("turnBackKeep")}</button>
+              </div>
+            </div>
+          ) : (
           <div className="row transfer-actions" style={{ marginTop: wantCancel ? 10 : 18, gap: 10 }}>
             <button className={`btn btn--danger grow${wantCancel ? " btn--focus" : ""}`} disabled={busy !== null}
-              onClick={async () => {
-                if (!confirm(t("turnBackConfirm"))) return;
-                setBusy("back"); setMsg(null);
-                try { await actions.turnBack(f); haptic("warning"); sound("return"); await load(); setMsg("returned"); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); }
-              }}>
+              onClick={() => { setConfirming(true); haptic("light"); }}>
               <Return /> {t("turnBack")}
             </button>
             {online && (
@@ -92,6 +105,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
               </button>
             )}
           </div>
+          )}
           </>
         )}
         <Reveal>{msg && <div className="note" style={{ marginTop: 12 }}>{t(msg)}</div>}</Reveal>

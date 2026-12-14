@@ -52,7 +52,7 @@ const advice: Record<Decision, string> = {
 
 export function reportTitle(original: string, decision: Decision | null, lang: Lang) {
   // the rule tag ("S 6/6", "R1 3/4") is for the evidence file, not for the reader
-  if (lang === "en") return original.replace(/\s*·?\s*(?:R1|S) \d+\/\d+$/, "");
+  if (lang === "en") return original.replace(/\s*·?\s*(?:(?:R1|S) \d+\/\d+|default: max|D: incomplete data)$/, "");
   const hypothesis = Object.values(HYPOTHESIS_COPY).find(h => original.includes(h.en));
   return [decision ? DECISION_COPY[decision].pl : "Wynik sprawdzenia", hypothesis?.pl].filter(Boolean).join(" · ");
 }
