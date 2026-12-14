@@ -30,9 +30,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="License: MIT"></a>
 </p>
 
-<p align="center">
-  <img src="docs/images/demo.webp" alt="A real devnet send in the app: limits, sending 25 USDC, the agent checking the recipient, delivery after one minute, a cancel, and the proof on Solana." width="100%">
-</p>
+https://github.com/user-attachments/assets/03aabdf9-fb52-4374-8204-5fd1e868b8a2
 
 In a devnet test, a wallet with 99 days of history qualified for delivery in **1 minute instead of 20**. A new address kept the full 20-minute window. An empty history gave the agent no reason to rush.
 

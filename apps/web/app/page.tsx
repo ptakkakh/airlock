@@ -1,7 +1,5 @@
 "use client";
 
-import NextImage from "next/image";
-import demo from "../../../docs/images/demo.webp";
 import { MotionDialog, Scene, changeStep } from "@/components/Motion";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { preload } from "react-dom";
@@ -101,7 +99,8 @@ function DemoButton() {
     </button>
     <MotionDialog open={playing} onDismiss={() => setPlaying(false)} panelClass={s.movie} label={t("watchDemo")}>
       <header><span>{t("demoCaption")}</span><button aria-label={t("tourClose")} onClick={() => setPlaying(false)}>×</button></header>
-      {playing && <NextImage src={demo} alt={t("demoCaption")} unoptimized loading="eager" />}
+      {/* a real video, not an animated image: the browser decodes it in hardware and plays all 60 frames a second */}
+      {playing && <video src="/demo/airlock.mp4" poster="/demo/poster.webp" autoPlay muted loop playsInline preload="auto" aria-label={t("demoCaption")} />}
     </MotionDialog>
   </>;
 }
