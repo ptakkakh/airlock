@@ -99,8 +99,10 @@ function DemoButton() {
     </button>
     <MotionDialog open={playing} onDismiss={() => setPlaying(false)} panelClass={s.movie} label={t("watchDemo")}>
       <header><span>{t("demoCaption")}</span><button aria-label={t("tourClose")} onClick={() => setPlaying(false)}>×</button></header>
-      {/* a real video, not an animated image: the browser decodes it in hardware and plays all 60 frames a second */}
-      {playing && <video src="/demo/airlock.mp4" poster="/demo/poster.webp" autoPlay muted loop playsInline preload="auto" aria-label={t("demoCaption")} />}
+      {/* A real video, not an animated image: the browser decodes it in hardware and plays all 60 frames a second.
+          It stays mounted while the dialog animates out (the dialog unmounts it after), or the panel would
+          collapse to its header on the way out. */}
+      <video src="/demo/airlock.mp4" poster="/demo/poster.webp" autoPlay muted loop playsInline preload="auto" aria-label={t("demoCaption")} />
     </MotionDialog>
   </>;
 }

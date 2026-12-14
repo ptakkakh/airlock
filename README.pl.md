@@ -30,7 +30,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencja-MIT-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="Licencja MIT"></a>
 </p>
 
-https://github.com/user-attachments/assets/03aabdf9-fb52-4374-8204-5fd1e868b8a2
+<p align="center">
+  <img src="docs/images/demo.webp" alt="Prawdziwy przelew na devnecie w aplikacji: limity, wysyłka 25 USDC, agent sprawdza odbiorcę, doręczenie po minucie, cofnięcie i dowód na Solanie." width="100%">
+</p>
 
 W teście na devnecie agent skrócił oczekiwanie z **20 minut do 1 minuty** dla portfela z 99 dniami historii. Przy nowym adresie zachował pełne 20 minut. Brak historii nie wystarczył do przyspieszenia przelewu.
 
