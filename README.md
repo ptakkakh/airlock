@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.gif" alt="Two outcomes for a 25 USDC transfer. Early delivery and a refund to the sender." width="100%">
+  <img src="docs/images/demo.webp" alt="A real devnet send in the app: limits, sending 25 USDC, the agent checking the recipient, delivery after one minute, a cancel, and the proof on Solana." width="100%">
 </p>
 
 In a devnet test, a wallet with 99 days of history qualified for delivery in **1 minute instead of 20**. A new address kept the full 20-minute window. An empty history gave the agent no reason to rush.
@@ -40,19 +40,19 @@ In a devnet test, a wallet with 99 days of history qualified for delivery in **1
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/landing.webp" alt="Landing: You hit send. I check who gets paid."></td>
-    <td width="50%"><img src="docs/images/limits.webp" alt="Setup: choose how long a transfer to someone new should wait"></td>
+    <td width="50%"><img src="docs/images/landing.webp" alt="The landing and the wallet balance on a phone"></td>
+    <td width="50%"><img src="docs/images/limits.webp" alt="Choosing how long a send to someone new waits, and the review before signing"></td>
   </tr>
   <tr>
     <td><b>Landing.</b> One wallet, one balance, nothing to learn first.</td>
     <td><b>Your limits, on-chain.</b> The shortest and longest wait are written to Solana once, for this wallet only.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/transfer.webp" alt="Transfer details with folded sections"></td>
+    <td><img src="docs/images/transfer.webp" alt="Two transfers: one delivered after a minute, one cancelled by the sender"></td>
     <td><img src="docs/images/transfer-open.webp" alt="Why this time: six passed checks with CoinGecko figures, and the two Solana transactions with Solscan links"></td>
   </tr>
   <tr>
-    <td><b>Every transfer explains itself.</b> Status, time line, and one-line answers you can open.</td>
+    <td><b>Every transfer explains itself.</b> Delivered after a minute, or cancelled by you: status, time line and one-line answers you can open.</td>
     <td><b>Why this time.</b> The checks behind the decision, with CoinGecko figures, and each step as a public Solana transaction.</td>
   </tr>
 </table>
@@ -97,6 +97,10 @@ flowchart TD
   D -. "you press Cancel, any time before release" .-> K([Back in your Airlock account])
   G --> K
 ```
+
+**Who does what.** The use cases of each actor: you, the recipient, the AI agent, the crank that releases on time, CoinGecko and Telegram.
+
+<p align="center"><img src="docs/images/use-cases.svg" alt="UML use-case diagram: the sender connects a wallet, sets limits, sends, tracks, cancels, picks the AI model and links Telegram; the AI agent checks the recipient (including reading wallet history from CoinGecko), can shorten the wait or return the money, and writes an evidence hash; the crank releases when time is up; the recipient sees the status page." width="100%"></p>
 
 | | A normal transfer | With Airlock |
 |---|---|---|

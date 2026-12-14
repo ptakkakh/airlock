@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.gif" alt="Dwa scenariusze przelewu 25 USDC. Wcześniejsze doręczenie i zwrot do nadawcy." width="100%">
+  <img src="docs/images/demo.webp" alt="Prawdziwy przelew na devnecie w aplikacji: limity, wysyłka 25 USDC, agent sprawdza odbiorcę, doręczenie po minucie, cofnięcie i dowód na Solanie." width="100%">
 </p>
 
 W teście na devnecie agent skrócił oczekiwanie z **20 minut do 1 minuty** dla portfela z 99 dniami historii. Przy nowym adresie zachował pełne 20 minut. Brak historii nie wystarczył do przyspieszenia przelewu.
@@ -40,19 +40,19 @@ W teście na devnecie agent skrócił oczekiwanie z **20 minut do 1 minuty** dla
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/landing.webp" alt="Strona startowa"></td>
-    <td width="50%"><img src="docs/images/limits.webp" alt="Ustawienie, ile ma czekać przelew do nowej osoby"></td>
+    <td width="50%"><img src="docs/images/landing.webp" alt="Strona startowa i saldo portfela na telefonie"></td>
+    <td width="50%"><img src="docs/images/limits.webp" alt="Wybór, ile czeka przelew do nowej osoby, i podsumowanie przed podpisem"></td>
   </tr>
   <tr>
     <td><b>Start.</b> Jeden portfel, jedno saldo, nic do nauki.</td>
     <td><b>Twoje limity, zapisane na Solanie.</b> Najkrótszy i najdłuższy czas oczekiwania, raz, tylko dla tego portfela.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/transfer.webp" alt="Szczegóły przelewu ze zwiniętymi sekcjami"></td>
+    <td><img src="docs/images/transfer.webp" alt="Dwa przelewy: jeden doręczony po minucie, drugi cofnięty przez nadawcę"></td>
     <td><img src="docs/images/transfer-open.webp" alt="Skąd ten czas: sześć zaliczonych sprawdzeń z liczbami z CoinGecko i dwie transakcje na Solanie z linkami do Solscan"></td>
   </tr>
   <tr>
-    <td><b>Każdy przelew sam się tłumaczy.</b> Status, oś czasu i krótkie odpowiedzi do rozwinięcia.</td>
+    <td><b>Każdy przelew sam się tłumaczy.</b> Doręczony po minucie albo cofnięty przez Ciebie: status, oś czasu i krótkie odpowiedzi do rozwinięcia.</td>
     <td><b>Skąd ten czas.</b> Sprawdzenia stojące za decyzją, z liczbami z CoinGecko, i każdy krok jako publiczna transakcja.</td>
   </tr>
 </table>
@@ -97,6 +97,10 @@ flowchart TD
   D -. "klikasz Cofnij, w każdej chwili przed wypłatą" .-> K([Z powrotem na Twoim koncie Airlock])
   G --> K
 ```
+
+**Kto co robi.** Przypadki użycia każdego aktora: Ty, odbiorca, agent AI, crank, który wypłaca o czasie, CoinGecko i Telegram.
+
+<p align="center"><img src="docs/images/use-cases.pl.svg" alt="Diagram przypadków użycia UML: nadawca podłącza portfel, ustawia limity, wysyła, śledzi, cofa, wybiera model AI i łączy Telegram; agent AI sprawdza odbiorcę (w tym czyta historię portfela z CoinGecko), może skrócić czekanie albo zwrócić pieniądze i zapisuje hash dowodu; crank wypłaca po czasie; odbiorca widzi stronę statusu." width="100%"></p>
 
 | | Zwykły przelew | Z Airlock |
 |---|---|---|
