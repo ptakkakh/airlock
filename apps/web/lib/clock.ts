@@ -28,6 +28,10 @@ export function syncChainClock(connection: Connection): Promise<void> {
 
 export const chainNow = () => Date.now() / 1000 + offsetSecs;
 
+/** A time the worker stamped with its own wall clock, moved onto Solana's clock, so agent steps and on-chain
+ *  rows line up with "sent" and "arrives at" (which the program stamps) instead of reading minutes earlier. */
+export const onChainClock = (wallTs: number) => Math.round(wallTs + offsetSecs);
+
 /** Solana's "now" in unix seconds, ticking every second. */
 export function useChainNow(): number {
   const { connection } = useConnection();

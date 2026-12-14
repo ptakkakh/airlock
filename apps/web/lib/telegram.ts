@@ -27,26 +27,21 @@ export const tg = (): TgWebApp | null =>
 
 export const inTelegram = () => tg() !== null;
 
+/** One theme: the night sky. Daylight made text hard to read over the clouds, in Telegram too. */
 export function applyTheme() {
-  const app = tg();
-  const dark = app?.colorScheme ? app.colorScheme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.theme = "dark";
 }
 
 export function initTelegram() {
   applyTheme();
-  const mq = window.matchMedia("(prefers-color-scheme: dark)");
-  mq.addEventListener?.("change", applyTheme);
   const app = tg();
   if (!app) return;
   app.ready();
   app.expand();
   document.documentElement.dataset.tg = "1";
-  // follow the host: Telegram paints its own header; we only match our page background
-  const bg = app.colorScheme === "dark" ? "#0b1220" : "#f3f5f8";
-  app.setHeaderColor?.(bg);
-  app.setBackgroundColor?.(bg);
-  app.onEvent?.("themeChanged", applyTheme);
+  // Telegram paints its own header; match it to the night sky whatever the host's theme
+  app.setHeaderColor?.("#0b1220");
+  app.setBackgroundColor?.("#0b1220");
 }
 
 export function haptic(kind: "light" | "medium" | "success" | "warning" | "error" = "light") {

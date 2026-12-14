@@ -23,18 +23,16 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f3f5f8" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b1220" },
-  ],
+  themeColor: "#0b1220",
 };
 
-// set the theme before first paint (no flash): Telegram theme > OS preference
-const themeBoot = `try{var d=matchMedia('(prefers-color-scheme: dark)').matches;var t=window.Telegram&&Telegram.WebApp&&Telegram.WebApp.colorScheme;document.documentElement.dataset.theme=(t?t==='dark':d)?'dark':'light'}catch(e){}`;
+// The app always runs on the night sky: over the daylight sky, body text and grey labels sank into the
+// clouds. The landing keeps its daylight; its styles do not read the theme.
+const themeBoot = `document.documentElement.dataset.theme='dark'`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${text.variable}`} suppressHydrationWarning>
+    <html lang="en" data-theme="dark" className={`${display.variable} ${text.variable}`} suppressHydrationWarning>
       <head>
         <Script src="https://telegram.org/js/telegram-web-app.js" strategy="beforeInteractive" />
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />

@@ -10,7 +10,7 @@ import { VOCAB, type Lang } from "@airlock/shared/copy";
 const UI = {
   en: {
     description: "Airlock checks the recipient while your transfer waits on Solana.",
-    watchDemo: "Watch demo", demoCaption: "Test USDC · Early delivery and refund scenarios",
+    watchDemo: "Watch demo", demoCaption: "A real devnet send: the check, early delivery and cancel",
     help: "How it works", tourClose: "Close", tourDone: "Done",
     tourBalanceT: "Your wallet", tourBalanceB: "The same SOL and tokens you see in Phantom. There is no separate balance to top up.",
     tourSendT: "Send with a wait", tourSendB: "One signature. The money waits on Solana while I check the recipient's history with CoinGecko data.",
@@ -69,7 +69,7 @@ const UI = {
   },
   pl: {
     description: "Airlock sprawdza odbiorcę, gdy przelew czeka na doręczenie w sieci Solana.",
-    watchDemo: "Zobacz demo", demoCaption: "Testowe USDC · Wcześniejsze doręczenie i zwrot",
+    watchDemo: "Zobacz demo", demoCaption: "Prawdziwy przelew na devnecie: sprawdzenie, wcześniejsze doręczenie i cofnięcie",
     help: "Jak to działa", tourClose: "Zamknij", tourDone: "Gotowe",
     tourBalanceT: "Twój portfel", tourBalanceB: "Te same SOL i tokeny, które widzisz w Phantomie. Nie ma osobnego salda do zasilania.",
     tourSendT: "Przelew z czekaniem", tourSendB: "Jeden podpis. Pieniądze czekają na Solanie, a ja sprawdzam historię odbiorcy na danych CoinGecko.",

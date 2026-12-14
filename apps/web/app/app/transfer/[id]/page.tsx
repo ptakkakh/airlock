@@ -3,7 +3,7 @@
 import { conditionText, radioText, reportAdvice, reportTitle, txText } from "@/lib/agentCopy";
 import { sound } from "@/lib/sound";
 import { Reveal } from "@/components/Motion";
-import { use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import type { FlightDto, RadioLine } from "@airlock/shared";
 import { TopBar } from "@/components/Shell";
@@ -18,6 +18,7 @@ import { useT, type Key } from "@/lib/i18n";
 import { flightNo, short } from "@/lib/format";
 import { solscanAccount, solscanTx, WORKER_URL } from "@/lib/config";
 import { haptic } from "@/lib/telegram";
+import { onChainClock } from "@/lib/clock";
 
 export default function FlightPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -33,14 +34,19 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
   // the cancel button asks once, in the page: a browser confirm() is blocked inside Telegram and some wallets' browsers
   const [confirming, setConfirming] = useState(false);
 
+  // Once the owner's cancel is confirmed on Solana the transfer is over, even if the worker has not seen the
+  // refund yet: without this the page kept counting down with a Cancel button for a few more seconds.
+  const cancelled = useRef(false);
+  const settle = (next: FlightDto) => (cancelled.current && next.status === "in_air" ? { ...next, status: "cancelled" as const } : next);
+
   const load = useCallback(async () => {
     try {
-      setF(await api.flight(id));
+      setF(settle(await api.flight(id)));
       setOnline(true);
     } catch {
       setOnline(false);
       const onChain = await chainFlight(connection, id);
-      if (onChain) setF(onChain);
+      if (onChain) setF(settle(onChain));
     }
   }, [connection, id]);
 
@@ -85,7 +91,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
                 <button className="btn btn--danger grow" disabled={busy !== null} autoFocus
                   onClick={async () => {
                     setBusy("back"); setMsg(null);
-                    try { await actions.turnBack(f); haptic("warning"); sound("return"); await load(); setMsg("returned"); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); setConfirming(false); }
+                    try { await actions.turnBack(f); cancelled.current = true; setF(settle(f)); haptic("warning"); sound("return"); setMsg("returned"); load(); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); setConfirming(false); }
                   }}>
                   <Return /> {busy === "back" ? "…" : t("turnBackYes")}
                 </button>
@@ -138,7 +144,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
               {chainLines.map((l, i) => (
                 <div key={i} className="chain-list__row">
                   <span>{txText(l, lang, clock)}</span>
-                  <time className="num">{clock(l.ts)}</time>
+                  <time className="num">{clock(onChainClock(l.ts))}</time>
                   {l.meta?.sig ? <a className="chain-list__link" href={solscanTx(String(l.meta.sig))} target="_blank" rel="noreferrer">Solscan <External /></a> : <span />}
                 </div>
               ))}
@@ -151,13 +157,13 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
           {logLines.length ? (
             <div className="radio">
               {logLines.map((l, i) => (
-                <div key={i} className={`radio__line is-${l.kind}`}><time className="num">{clock(l.ts)}</time><span>{radioText(l, lang)}</span></div>
+                <div key={i} className={`radio__line is-${l.kind}`}><time className="num">{clock(onChainClock(l.ts))}</time><span>{radioText(l, lang)}</span></div>
               ))}
             </div>
           ) : <div className="muted" style={{ fontSize: 14 }}>{t("radioSub")}</div>}
           {lang === "pl" && logLines.length > 0 && <details className="source-text">
             <summary>{t("sourceText")}</summary>
-            <div lang="en">{radio.map((line,i) => <p key={i}>{clock(line.ts)} · {line.text}</p>)}</div>
+            <div lang="en">{radio.map((line,i) => <p key={i}>{clock(onChainClock(line.ts))} · {line.text}</p>)}</div>
           </details>}
         </Fold>
 
