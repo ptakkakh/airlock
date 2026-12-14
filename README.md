@@ -211,6 +211,7 @@ See [`.env.example`](.env.example). The important ones:
 | `apps/bot/` | Telegram bot |
 | `evidence/` | Evidence files of real decisions, and the CoinGecko hour-one measurements |
 | `scripts/` | Local validator and program build |
+| `deploy/` | Server setup for the worker and bot (systemd, Caddy, HTTPS) and the Vercel guide: [deploy/README.md](deploy/README.md) |
 
 ## License
 

@@ -1,0 +1,16 @@
+[Unit]
+Description=Airlock worker (agent, listener, crank, API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__DIR__/apps/worker
+EnvironmentFile=__DIR__/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --enable-source-maps dist/main.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
