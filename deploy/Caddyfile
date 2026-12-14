@@ -1,0 +1,8 @@
+# The worker's public API. Caddy gets and renews the certificate on its own.
+__HOST__ {
+	encode gzip
+	reverse_proxy 127.0.0.1:8790 {
+		# keep the agent's live log (SSE) streaming
+		flush_interval -1
+	}
+}
