@@ -8,6 +8,13 @@ updates:
       workspace-patches:
         update-types: [patch]
     open-pull-requests-limit: 5
+    ignore:
+      # TypeScript 7 drops the JavaScript compiler API that Next.js type-checking and the EN/PL lint call
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+      # the wallet adapters are built on web3.js 1.x; a major moves to a different API
+      - dependency-name: "@solana/web3.js"
+        update-types: [version-update:semver-major]
   - package-ecosystem: cargo
     directory: "/chain"
     schedule:
