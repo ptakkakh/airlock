@@ -7,6 +7,7 @@ import { flights, now, radio } from "./db.js";
 import { PROGRAM_ID } from "./env.js";
 import { conn, fetchPending, pendingToFlight } from "./chain.js";
 import { enqueue } from "./agent.js";
+import { tokenMeta } from "./tokens.js";
 import { notifyStatus } from "./notify.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -16,9 +17,10 @@ export async function upsertFromChain(pending: string, sig?: string): Promise<{ 
   const acc = await fetchPending(pending);
   if (!acc) return { found: false, isNew: false };
   const isNew = !flights.raw(pending);
-  flights.upsert({ ...pendingToFlight(pending, acc), lastTx: sig ?? null });
+  const f = pendingToFlight(pending, acc, await tokenMeta(acc.mint.toBase58()));
+  flights.upsert({ ...f, lastTx: sig ?? null });
   if (isNew) {
-    radio.push({ pending, ts: now(), kind: "thought", text: `New transfer: ${pendingToFlight(pending, acc).amount} USDC → ${acc.recipientOwner.toBase58().slice(0, 4)}…${acc.recipientOwner.toBase58().slice(-4)}${acc.isSelf ? " (withdrawal to yourself — always held to the maximum)" : ""}.` });
+    radio.push({ pending, ts: now(), kind: "thought", text: `New transfer: ${f.amount} ${f.symbol} → ${acc.recipientOwner.toBase58().slice(0, 4)}…${acc.recipientOwner.toBase58().slice(-4)}${acc.isSelf ? " (withdrawal to yourself — always held to the maximum)" : ""}.` });
     enqueue(pending, "full");
   }
   return { found: true, isNew };
@@ -83,7 +85,7 @@ export async function reconcile() {
     try { acc = decodePending(account.data); } catch { continue; }
     const row = flights.raw(pending);
     if (!row) {
-      flights.upsert(pendingToFlight(pending, acc));
+      flights.upsert(pendingToFlight(pending, acc, await tokenMeta(acc.mint.toBase58())));
       radio.push({ pending, ts: now(), kind: "thought", text: "Flight picked up by reconciliation." });
       enqueue(pending, "full");
     } else if (row.release_ts !== acc.releaseTs) {

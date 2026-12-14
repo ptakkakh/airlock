@@ -11,7 +11,7 @@
 
 <p align="center">
   <b>You hit send. Airlock checks who gets paid.</b><br>
-  A Solana program holds your USDC for a window you choose. An agent checks the recipient’s wallet history with CoinGecko. You can cancel until delivery.
+  A Solana program holds your SOL, USDC or other SPL token for a window you choose. An agent checks the recipient’s wallet history with CoinGecko. You can cancel until delivery.
 </p>
 
 <p align="center">
@@ -76,7 +76,7 @@ Every decision has an evidence file. Its SHA-256 is on-chain, in the pending acc
 
 ## How it works
 
-| | A normal USDC transfer | With Airlock |
+| | A normal transfer | With Airlock |
 |---|---|---|
 | **You press send** | The money is gone | It waits in a Solana program (PDA) |
 | **Recipient looks ordinary** | — | The agent cuts the wait, never below your floor |
@@ -85,6 +85,8 @@ Every decision has an evidence file. Its SHA-256 is on-chain, in the pending acc
 | **You change your mind** | Too late | Cancel with one tap until it arrives |
 
 One signature does everything: the app tops up your Airlock account from your wallet with exactly what is missing and creates the protected send in the same transaction.
+
+**What you can send.** SOL and any classic SPL token (USDC, USDT, JUP, BONK, a token nobody listed…). SOL waits as wrapped SOL and arrives in the recipient's wallet as plain SOL. Token-2022 mints are refused on-chain: a permanent delegate, transfer hook, transfer fee or required memo could take money out of the escrow or block its return. The amount stays the same in tokens while it waits; for anything that is not a dollar coin, the dollar value can move, and the app says so before you sign.
 
 ## How CoinGecko API is used
 
@@ -118,7 +120,7 @@ An Anchor program, [`chain/programs/airlock/src/lib.rs`](chain/programs/airlock/
 | `release()` | anyone | After `release_ts`, only to the recipient's token account. The worker's crank calls it every 60 s. |
 | `revoke_agent` / `revoke_guard` | owner | Switch the agent or the Telegram cancel key off at any time. |
 
-Only 6-decimal stablecoin mints are accepted. Withdrawals to yourself always wait the full maximum (scammers say "withdraw to yourself first"). Each agent decision carries a Memo `airlock:v1:<pending>:<action>:<evidence hash>`.
+SOL (as wrapped SOL) and classic SPL token mints are accepted; Token-2022 mints are refused with `UnsupportedToken`. Withdrawals to yourself always wait the full maximum (scammers say "withdraw to yourself first"). Each agent decision carries a Memo `airlock:v1:<pending>:<action>:<evidence hash>`.
 
 ## How the agent decides
 
@@ -195,7 +197,7 @@ See [`.env.example`](.env.example). The important ones:
 
 - A fresh address used once and silent until release is invisible to data. Only time (the maximum wait), contact continuity and one-tap cancel protect.
 - Scams paid into an exchange deposit address are recognised as an exchange account and never auto-refunded.
-- Stablecoins only.
+- No Token-2022 tokens and no NFTs. While a send waits, its value in dollars moves with the token's price (except for dollar coins).
 - Thresholds are starting values, not calibrated on labelled fraud data. The rules are public, so a careful scammer can avoid an automatic return (keep a balance, sweep slowly). The hold, the explanation and cancel remain.
 - No labels such as "scam" are ever written on-chain, only a decision and an evidence hash.
 - Devnet only for now; the program's upgrade authority is held by the team for the hackathon.

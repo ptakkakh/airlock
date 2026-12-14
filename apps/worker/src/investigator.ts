@@ -40,6 +40,8 @@ export interface Subject {
   releaseTs: number;
   /** known address of the contact (K) the sender picked, if any */
   contact: string | null;
+  /** mainnet mint of what is being sent (wSOL for SOL); a contact may have paid the recipient in it */
+  mint?: string;
   previousR1PassTs: number | null;
 }
 
@@ -284,8 +286,10 @@ export class Toolbox {
         }
         const recent = await src.transfers(ctx, "contact_recent", K, {}, 1, false);
         const out30 = await src.transfers(ctx, "contact_out30", K, { direction: "out", from: Math.max(now - 30 * DAY, CG_HISTORY_START), to: now }, 1, false);
-        const rAta = ata(new PublicKey(this.subj.recipient), MAINNET_USDC).toBase58();
-        const links = (out30 ?? []).filter((r) => r.to_address === this.subj.recipient || r.to_address === rAta);
+        // K may have paid the recipient's wallet, its USDC account, or its account of the token being sent
+        const R = new PublicKey(this.subj.recipient);
+        const rAccounts = new Set([this.subj.recipient, ata(R, MAINNET_USDC).toBase58(), ...(this.subj.mint ? [ata(R, new PublicKey(this.subj.mint)).toBase58()] : [])]);
+        const links = (out30 ?? []).filter((r) => rAccounts.has(r.to_address));
         const alive = (recent ?? []).some((r) => now - real.parseTs(r.block_timestamp) < 7 * DAY);
         if (recent && out30) this.contact = { known: K, alive, linked: links.length > 0, txHashes: [...links.map((r) => r.tx_hash), ...(recent ?? []).slice(0, 3).map((r) => r.tx_hash)] };
         return { label: `CoinGecko contact ${short(K)} (7d + 30d out)`, summary: { ok: !!(recent && out30), alive, linked: links.length > 0 }, okText: `${alive ? "alive" : "quiet"} · ${links.length ? "paid the recipient" : "no link to recipient"}` };
@@ -423,7 +427,7 @@ export const TOOLS: ToolDef[] = [
 
 const CHAT_TOOLS: ChatTool[] = TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
 
-const SYSTEM = `You are the investigator of Airlock, a control tower that holds a stablecoin send in escrow ("in the air") until data shows whether the recipient looks ordinary.
+const SYSTEM = `You are the investigator of Airlock, a control tower that holds a send of SOL or a token in escrow ("in the air") until data shows whether the recipient looks ordinary.
 You do NOT decide anything: deterministic code evaluates the evidence afterwards (gates D, S, R1) and will also run a mandatory minimum set of calls itself.
 Your job: choose which data tools to call, and in what order, to test these hypotheses about the recipient:
 H1 person with history · H2 shop/freelancer (many payers, returning, keeps a balance) · H3 exchange deposit address (sweeps to a huge, old wallet) · H4 fresh and quiet · H5 flow-through account (many first-time senders, fast sweeping) · H6 aggregating account (sweeps to a hub fed by many fresh addresses) · H7 old address with a sudden new rhythm · H8 not this contact (the known contact address is alive and has no link to the recipient).

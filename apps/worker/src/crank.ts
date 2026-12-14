@@ -2,7 +2,7 @@
 // Hourly re-evaluation at minute :07 of in-air flights (≤6 CoinGecko calls each).
 
 import { PublicKey } from "@solana/web3.js";
-import { ixCreateAtaIdempotent, ixRelease } from "@airlock/shared";
+import { isNativeMint, ixCreateAtaIdempotent, ixRelease } from "@airlock/shared";
 import { flights, now, radio } from "./db.js";
 import { CRANK, PROGRAM_ID } from "./env.js";
 import { chainNow, explainTxError, fetchPending, sendTx } from "./chain.js";
@@ -27,7 +27,8 @@ export async function crankOnce(): Promise<{ released: string[]; failed: string[
     try {
       const mint = new PublicKey(f.mint), recipient = new PublicKey(f.recipient);
       const sig = await sendTx([
-        ixCreateAtaIdempotent(CRANK.publicKey, recipient, mint),
+        // tokens land in the recipient's token account (made here if they closed it); SOL goes to the wallet itself
+        ...(isNativeMint(mint) ? [] : [ixCreateAtaIdempotent(CRANK.publicKey, recipient, mint)]),
         ixRelease(PROGRAM_ID, { cranker: CRANK.publicKey, vault: new PublicKey(f.vault), owner: new PublicKey(f.owner), pending: new PublicKey(f.pending), recipient, mint }),
       ], [CRANK]);
       flights.setStatus(f.pending, "landed", sig);

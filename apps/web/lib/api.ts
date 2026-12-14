@@ -1,4 +1,4 @@
-import type { Evidence, FlightDto, RadioLine } from "@airlock/shared";
+import type { Evidence, FlightDto, RadioLine, TokenInfo } from "@airlock/shared";
 import { WORKER_URL } from "./config";
 
 async function get<T>(path: string): Promise<T> {
@@ -49,6 +49,7 @@ export const api = {
   label: (pending: string, label: string, owner: string, contact?: string) => post<{ ok: boolean }>(`/flights/${pending}/label`, { label, owner, contact }),
   announce: (pending: string, sig: string) => post<{ ok: boolean }>(`/flights/announce`, { pending, sig }),
   radar: () => get<RadarSummary>(`/radar`),
+  tokens: (mints: string[]) => get<(TokenInfo & { priceUsd: number | null })[]>(`/tokens?mints=${mints.join(",")}`),
   telegramLink: (owner: string) => post<{ code: string; url: string | null }>(`/telegram/link`, { owner }),
   agentSettings: (owner: string) => get<AgentSettings>(`/agent-settings?owner=${owner}`),
   saveAgentSettings: (body: { owner: string; model: string; apiKey?: string; key: string; ts: number; signature: string }) =>

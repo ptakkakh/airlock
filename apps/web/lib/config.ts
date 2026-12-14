@@ -1,4 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
+import { KNOWN_TOKENS, type TokenInfo } from "@airlock/shared";
 
 export type ClusterName = "localnet" | "devnet" | "mainnet-beta";
 
@@ -16,12 +17,12 @@ export const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_PROGRAM_ID || "t
 export const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL ?? (typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) ? "http://localhost:8790" : "");
 export const TELEGRAM_BOT = process.env.NEXT_PUBLIC_TELEGRAM_BOT ?? "";
 
-const DEFAULT_MINT: Record<ClusterName, string> = {
-  localnet: "HMr2Rb7H2xjjXdTBFYKTFjmEk74fPqo98AQbZcqUC6QW",
-  devnet: "HMr2Rb7H2xjjXdTBFYKTFjmEk74fPqo98AQbZcqUC6QW",
-  "mainnet-beta": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-};
-export const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT || DEFAULT_MINT[CLUSTER]);
+/** Tokens shown even at a zero balance, in this order; any other SPL token appears once the wallet holds it. */
+const usdcOverride = process.env.NEXT_PUBLIC_USDC_MINT;
+export const TOKENS: TokenInfo[] = KNOWN_TOKENS[CLUSTER].map((t) => t.symbol === "USDC" && usdcOverride && !KNOWN_TOKENS[CLUSTER].some((k) => k.mint === usdcOverride)
+  ? { ...t, mint: usdcOverride } : t);
+/** What a new user sees first: the dollar coin (the faucet hands it out on test networks). */
+export const DEFAULT_MINT = (TOKENS.find((t) => t.symbol === "USDC") ?? TOKENS[0]!).mint;
 export const IS_TEST = CLUSTER !== "mainnet-beta";
 
 export const solscanTx = (sig: string) =>

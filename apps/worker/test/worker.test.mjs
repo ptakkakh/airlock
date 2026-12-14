@@ -208,9 +208,10 @@ test("API contract (in-memory db)", async () => {
   const app = API.createApp({
     enqueue: (p, m) => { enq.push([p, m]); return true; }, isBusy: () => false,
     upsertFromChain: async () => ({ found: false, isNew: false }), faucet: async () => ({ ok: true, sig: "s" }), status: () => ({ test: true }),
+    tokens: async (mints) => mints.map((mint) => ({ mint, symbol: "SOL", name: "Solana", decimals: 9, priceUsd: 150 })),
   });
   const owner = pk(), pending = pk(), recipient = pk();
-  DB.flights.upsert({ pending, vault: pk(), owner, recipient, mint: pk(), amount: 4, nonce: 0, createdTs: NOW, floorTs: NOW + 60, maxTs: NOW + 600, releaseTs: NOW + 600, isSelf: false, kind: 0, status: "in_air" });
+  DB.flights.upsert({ pending, vault: pk(), owner, recipient, mint: pk(), symbol: "SOL", decimals: 9, amount: 0.25, nonce: 0, createdTs: NOW, floorTs: NOW + 60, maxTs: NOW + 600, releaseTs: NOW + 600, isSelf: false, kind: 0, status: "in_air" });
   const j = async (r) => ({ status: r.status, body: await r.json() });
 
   const health = await j(await app.request("/health"));
@@ -221,9 +222,17 @@ test("API contract (in-memory db)", async () => {
   const list = await j(await app.request(`/flights?owner=${owner}`));
   assert.equal(list.body.length, 1);
   const f = list.body[0];
-  for (const k of ["pending", "vault", "owner", "recipient", "mint", "amount", "nonce", "createdTs", "floorTs", "maxTs", "releaseTs", "isSelf", "kind", "status", "decision", "evidenceHash", "card", "label", "lastTx", "updatedAt"]) assert.ok(k in f, `FlightDto.${k}`);
+  assert.equal(f.symbol, "SOL");
+  assert.equal(f.decimals, 9);
+  assert.equal(f.amount, 0.25);
+  for (const k of ["pending", "vault", "owner", "recipient", "mint", "symbol", "decimals", "amount", "nonce", "createdTs", "floorTs", "maxTs", "releaseTs", "isSelf", "kind", "status", "decision", "evidenceHash", "card", "label", "lastTx", "updatedAt"]) assert.ok(k in f, `FlightDto.${k}`);
   assert.equal((await j(await app.request(`/flights/${pending}`))).body.pending, pending);
   assert.equal((await app.request(`/flights/${pk()}`)).status, 404);
+
+  assert.equal((await app.request("/tokens?mints=nope")).status, 400);
+  const quotes = await j(await app.request(`/tokens?mints=${pk()},${pk()}`));
+  assert.equal(quotes.body.length, 2);
+  assert.equal(quotes.body[0].priceUsd, 150);
 
   DB.radio.push({ pending, ts: NOW, kind: "call", text: "CoinGecko /transfers 24h in → 0 rows" });
   const radio = await j(await app.request(`/flights/${pending}/radio`));
@@ -344,4 +353,13 @@ test("optional calls that run past the budget after the minimum plan do not make
   for (let k = 0; k < 30 && !ctx.budgetExceeded; k++) await tb.run("history", { k: k % 4 + 1 + Math.floor(k / 4) * 10 });
   assert.equal(ctx.budgetExceeded, true); // the explorer did hit the cap
   assert.equal(I.buildObs(tb, tb.subj, NOW, null).completeness.budgetExceeded, false);
+});
+
+test("flights stored before multi-token support read back as USDC", () => {
+  const pending = pk();
+  DB.db.prepare("INSERT INTO flights (pending, owner, recipient, mint, amount, status) VALUES (?,?,?,?,?,?)").run(pending, pk(), pk(), pk(), 5, "in_air");
+  DB.db.prepare("UPDATE flights SET symbol = NULL, decimals = NULL WHERE pending = ?").run(pending);
+  const f = DB.flights.get(pending);
+  assert.equal(f.symbol, "USDC");
+  assert.equal(f.decimals, 6);
 });

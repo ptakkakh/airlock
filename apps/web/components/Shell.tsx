@@ -41,7 +41,7 @@ export function Shell({ children }: { children: ReactNode }) {
     { href: "/app/settings", label: t("flightPlan"), icon: <Gear /> },
   ];
   const intro = {
-    "/app/send": pl ? ["Przelew USDC", "Przed podpisaniem sprawdź adres, kwotę i czas ochrony."] : ["Send USDC", "Review the address, amount and protection time before signing."],
+    "/app/send": pl ? ["Przelew", "Przed podpisaniem sprawdź adres, kwotę i czas ochrony."] : ["Send", "Review the address, amount and protection time before signing."],
     "/app/radar": pl ? ["Decyzje agenta", "Zobacz, jak historia portfela wpływa na czas ochrony."] : ["Agent decisions", "See how wallet history changes the protection time."],
     "/app/transfers": pl ? ["Twoje przelewy", "Wybierz przelew, aby zobaczyć jego status i decyzje agenta."] : ["Your transfers", "Choose a transfer to see its status and the agent’s decisions."],
     "/app/settings": pl ? ["Twoja ochrona", "Sprawdź limity, ustawienia agenta i powiadomienia."] : ["Your protection", "Review your limits, agent preferences and alerts."],

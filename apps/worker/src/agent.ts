@@ -5,11 +5,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import {
-  buildCard, evaluate, evidenceHash, fromHex, ixMemo, ixRefund, ixWindow, memoText, validateLlmText, DECISION_COPY, HYPOTHESIS_COPY,
+  buildCard, evaluate, evidenceHash, fromHex, ixMemo, ixRefund, ixWindow, mainnetMintOf, memoText, validateLlmText, DECISION_COPY, HYPOTHESIS_COPY,
   type CallLog, type Decision, type Evidence, type FlightDto, type GateResult, type Observation,
 } from "@airlock/shared";
 import { evidenceStore, flights, kv, now, radio } from "./db.js";
-import { AGENT, EVIDENCE_DIR, PROGRAM_ID } from "./env.js";
+import { AGENT, CLUSTER, EVIDENCE_DIR, PROGRAM_ID } from "./env.js";
 import { resolveLlm } from "./llm.js";
 import { notifyBot } from "./notify.js";
 import { chainNow, explainTxError, fetchPending, fetchVaultAgent, sendTx } from "./chain.js";
@@ -140,6 +140,7 @@ export async function runDecision(pending: string, mode: "full" | "recheck"): Pr
   const subj: Subject = {
     pending, recipient: f.recipient, isSelf: f.isSelf, kind: f.kind, createdTs: f.createdTs, floorTs: f.floorTs, maxTs: f.maxTs, releaseTs: acc.releaseTs,
     contact: (row.contact as string | null) ?? null, previousR1PassTs: (row.r1_pass_ts as number | null) ?? null,
+    mint: mainnetMintOf(CLUSTER, f.mint),
   };
   const push = (kind: "call" | "thought" | "decision" | "tx" | "error", text: string, meta?: Record<string, unknown>) => radio.push({ pending, ts: now(), kind, text, meta });
   const cache = mode === "recheck" ? loadCache(pending) : null;
@@ -188,7 +189,7 @@ export async function runDecision(pending: string, mode: "full" | "recheck"): Pr
   } else {
     push("thought", `No transaction: ${action.reason}.`);
   }
-  void notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx });
+  void notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx });
   return { decision: g.decision, evidenceHash: hex, action, tx, obs: inv.obs };
 }
 

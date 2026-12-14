@@ -1,5 +1,8 @@
 import type { Lang } from "@airlock/shared/copy";
 
+const STABLE_SYMBOLS = new Set(["USDC", "USDT"]);
+export const isStable = (symbol?: string) => !!symbol && STABLE_SYMBOLS.has(symbol);
+
 export const short = (a?: string | null, n = 4) => (a ? `${a.slice(0, n)}…${a.slice(-n)}` : "");
 
 function forLanguage(lang: Lang) {
@@ -7,8 +10,17 @@ function forLanguage(lang: Lang) {
   const amount = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
   const date = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const tokenFormats = new Map<number, Intl.NumberFormat>();
+  const upTo = (digits: number) => {
+    let f = tokenFormats.get(digits);
+    if (!f) tokenFormats.set(digits, f = new Intl.NumberFormat(locale, { minimumFractionDigits: 0, maximumFractionDigits: digits }));
+    return f;
+  };
   return {
     usd: (x: number) => amount.format(x),
+    /** A token amount: dollar coins with cents, anything else with as many digits as it needs (at most 6). */
+    token: (x: number, t: { decimals: number; symbol?: string; stable?: boolean }) =>
+      t.stable || isStable(t.symbol) ? amount.format(x) : upTo(Math.min(t.decimals, Math.abs(x) >= 1 ? 4 : 6)).format(x),
     clock: (ts: number) => time.format(ts * 1000),
     dateTime: (ts: number) => date.format(ts * 1000),
     decimal: lang === "pl" ? "," : ".",

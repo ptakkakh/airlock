@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>Wysyłasz USDC. Airlock sprawdza odbiorcę.</b><br>
+  <b>Wysyłasz SOL, USDC lub inny token. Airlock sprawdza odbiorcę.</b><br>
   Program na Solanie zatrzymuje przelew na wybrany przez Ciebie czas. Agent sprawdza historię portfela w CoinGecko. Do chwili doręczenia możesz cofnąć przelew.
 </p>
 
@@ -76,7 +76,7 @@ Każda decyzja ma plik dowodów. Jego SHA-256 jest na Solanie, w koncie przelewu
 
 ## Jak to działa
 
-| | Zwykły przelew USDC | Z Airlock |
+| | Zwykły przelew | Z Airlock |
 |---|---|---|
 | **Klikasz „wyślij”** | Pieniądze znikają | Czekają w programie na Solanie (PDA) |
 | **Odbiorca wygląda zwyczajnie** | — | Agent skraca czas, nigdy poniżej Twojego minimum |
@@ -85,6 +85,8 @@ Każda decyzja ma plik dowodów. Jego SHA-256 jest na Solanie, w koncie przelewu
 | **Zmieniasz zdanie** | Za późno | Cofasz jednym stuknięciem, dopóki nie dotrze |
 
 Wystarcza jeden podpis: aplikacja dopłaca do konta Airlock z portfela dokładnie tyle, ile brakuje, i tworzy chroniony przelew w tej samej transakcji.
+
+**Co można wysłać.** SOL i każdy zwykły token SPL (USDC, USDT, JUP, BONK, token spoza listy…). SOL czeka jako wrapped SOL i dociera do portfela odbiorcy jako zwykły SOL. Mintów Token-2022 program nie przyjmuje: permanent delegate, transfer hook, opłata za transfer albo wymagane memo mogłyby wyjąć pieniądze z escrowu albo zablokować ich zwrot. W czasie oczekiwania liczba tokenów się nie zmienia; przy wszystkim, co nie jest dolarową monetą, może się zmienić wartość w dolarach, i aplikacja mówi o tym przed podpisem.
 
 ## Jak używamy CoinGecko API
 
@@ -118,7 +120,7 @@ Program w Anchorze, [`chain/programs/airlock/src/lib.rs`](chain/programs/airlock
 | `release()` | każdy | Po `release_ts`, tylko na konto tokenów odbiorcy. Crank workera wywołuje to co 60 s. |
 | `revoke_agent` / `revoke_guard` | właściciel | Wyłącza agenta albo klucz anulowania z Telegrama w dowolnej chwili. |
 
-Program przyjmuje tylko stablecoiny z 6 miejscami po przecinku. Wypłaty do samego siebie zawsze czekają pełne maksimum (oszuści mówią „najpierw wypłać do siebie”). Każda decyzja agenta ma Memo `airlock:v1:<pending>:<akcja>:<hash dowodów>`.
+Program przyjmuje SOL (jako wrapped SOL) i zwykłe tokeny SPL; minty Token-2022 odrzuca błędem `UnsupportedToken`. Wypłaty do samego siebie zawsze czekają pełne maksimum (oszuści mówią „najpierw wypłać do siebie”). Każda decyzja agenta ma Memo `airlock:v1:<pending>:<akcja>:<hash dowodów>`.
 
 ## Jak decyduje agent
 
@@ -156,7 +158,7 @@ W sieci testowej lista portfeli ma portfel testowy, a **Testowe USDC** woła fau
 
 - Świeży adres użyty raz i milczący do doręczenia jest dla danych niewidoczny. Chronią wtedy tylko czas (maksimum), ciągłość kontaktu i cofnięcie jednym stuknięciem.
 - Oszustwa z wpłatą na adres depozytowy giełdy są rozpoznawane jako konto giełdy i nigdy nie są zwracane automatycznie.
-- Tylko stablecoiny.
+- Bez tokenów Token-2022 i bez NFT. W czasie oczekiwania wartość przelewu w dolarach zmienia się razem z ceną tokena (poza dolarowymi monetami).
 - Progi to wartości startowe, nieskalibrowane na oznaczonych danych o oszustwach. Reguły są publiczne, więc ostrożny oszust może uniknąć automatycznego zwrotu. Wstrzymanie, wyjaśnienie i cofnięcie zostają.
 - Na Solanie nigdy nie trafiają etykiety typu „oszustwo”, tylko decyzja i hash dowodów.
 - Na razie tylko devnet; uprawnienie do aktualizacji programu trzyma zespół na czas hackathonu.

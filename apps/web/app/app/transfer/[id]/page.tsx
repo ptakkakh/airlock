@@ -5,15 +5,14 @@ import { sound } from "@/lib/sound";
 import { Reveal } from "@/components/Motion";
 import { use, useCallback, useEffect, useState, type ReactNode } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey } from "@solana/web3.js";
-import { decodePending, toHex, type FlightDto, type RadioLine } from "@airlock/shared";
+import type { FlightDto, RadioLine } from "@airlock/shared";
 import { TopBar } from "@/components/Shell";
 import { FlightPath } from "@/components/FlightPath";
 import { StatusChip } from "@/components/FlightItem";
 import { Attribution } from "@/components/Brand";
 import { Check, External, Refresh, Return } from "@/components/icons";
 import { api } from "@/lib/api";
-import { explainError, useAirlockActions } from "@/lib/chain";
+import { chainFlight, explainError, useAirlockActions } from "@/lib/chain";
 import { Skeleton } from "@/components/Skeleton";
 import { useT, type Key } from "@/lib/i18n";
 import { flightNo, short } from "@/lib/format";
@@ -22,7 +21,7 @@ import { haptic } from "@/lib/telegram";
 
 export default function FlightPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { t, clock, usd, lang } = useT();
+  const { t, clock, token, lang } = useT();
   const { connection } = useConnection();
   const { publicKey } = useWallet();
   const actions = useAirlockActions();
@@ -38,16 +37,8 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
       setOnline(true);
     } catch {
       setOnline(false);
-      const info = await connection.getAccountInfo(new PublicKey(id)).catch(() => null);
-      if (info) {
-        const p = decodePending(info.data);
-        setF({
-          pending: id, vault: p.vault.toBase58(), owner: p.owner.toBase58(), recipient: p.recipientOwner.toBase58(), mint: p.mint.toBase58(),
-          amount: Number(p.amount) / 1e6, nonce: Number(p.nonce), createdTs: p.createdTs, floorTs: p.floorTs, maxTs: p.maxTs, releaseTs: p.releaseTs,
-          isSelf: p.isSelf, kind: p.kind, status: "in_air", decision: null, evidenceHash: p.evidenceHash.some((b) => b) ? toHex(p.evidenceHash) : null,
-          card: null, label: null, lastTx: null, updatedAt: p.createdTs,
-        });
-      }
+      const onChain = await chainFlight(connection, id);
+      if (onChain) setF(onChain);
     }
   }, [connection, id]);
 
@@ -78,7 +69,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
           <StatusChip f={f} />
         </div>
         <div className="row between" style={{ alignItems: "baseline", marginBottom: 18 }}>
-          <div className="transfer-total num">{usd(f.amount)} <small>USDC</small></div>
+          <div className="transfer-total num">{token(f.amount, f)} <small>{f.symbol}</small></div>
           <span className="chip chip--plain">{f.isSelf ? t("withdraw") : f.kind === 0 ? t("person") : t("business")}</span>
         </div>
         <FlightPath {...f} circling={circling} />

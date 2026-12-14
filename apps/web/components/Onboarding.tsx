@@ -24,13 +24,13 @@ const ART = ["1f91d", "1f4b8", "1f9fe", "1f6e1"] as const;
 type Story = readonly (readonly [string, string])[] & { length: typeof ART.length };
 const COPY = {
   en: [
-    ["New wallet? Take a moment.", "When you send USDC to someone new, Airlock holds it on Solana while I check the recipient."],
+    ["New wallet? Take a moment.", "When you send SOL or tokens to someone new, Airlock holds them on Solana while I check the recipient."],
     ["Changed your mind?", "You can cancel before delivery. Open the transfer, tap Cancel, and sign in your wallet."],
     ["I check the wallet history.", "I use CoinGecko data to see who paid this address, how quickly funds moved out and how long it’s been active."],
     ["You set the limits.", "Choose the shortest and longest wait. I can shorten the wait or return the funds to you. I can’t redirect them."],
   ],
   pl: [
-    ["Nowy odbiorca? Daj sobie chwilę.", "Kiedy wysyłasz USDC na nowy adres, Airlock zatrzymuje środki na Solanie, a ja sprawdzam odbiorcę."],
+    ["Nowy odbiorca? Daj sobie chwilę.", "Kiedy wysyłasz SOL lub tokeny na nowy adres, Airlock zatrzymuje środki na Solanie, a ja sprawdzam odbiorcę."],
     ["Zmiana zdania?", "Możesz cofnąć przelew do chwili doręczenia. Otwórz przelew, wybierz Cofnij i podpisz w portfelu."],
     ["Sprawdzam historię portfela.", "W danych CoinGecko sprawdzam, kto płacił na ten adres, jak szybko środki wypływały i od kiedy portfel jest aktywny."],
     ["Ty ustalasz limity.", "Wybierz najkrótszy i najdłuższy czas oczekiwania. Mogę skrócić ten czas lub zwrócić Ci środki. Nie mogę zmienić odbiorcy."],
@@ -273,7 +273,7 @@ function Setup({ activation, onActivation, address, onReplay }: ActivationProps 
       </div>
       <p className="limits__fine">
         {pl ? "Limity zapisuję na Solanie, tylko dla tego portfela." : "I save these limits on Solana, for this wallet only."}
-        {IS_TEST && (pl ? " To sieć testowa, USDC nie są tu prawdziwe." : " This is a test network, so the USDC isn’t real.")}
+        {IS_TEST && (pl ? " To sieć testowa, SOL i tokeny nie są tu prawdziwe." : " This is a test network, so the SOL and tokens aren’t real.")}
       </p>
     </div>
   );

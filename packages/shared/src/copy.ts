@@ -9,7 +9,7 @@ export const VOCAB = {
   en: {
     vault: "Airlock account", vaultSub: "Holds a transfer while the agent checks it",
     send: "Send", sendSub: "Send to anyone",
-    deposit: "Add", depositSub: "Move USDC into Airlock",
+    deposit: "Add", depositSub: "Move SOL or tokens into Airlock",
     withdraw: "Withdraw", withdrawSub: "Back to your wallet (always the full protection time)",
     inAir: "On the way", inAirSub: "Still reversible",
     landed: "Arrived", landedSub: "Delivered to the recipient",
@@ -35,7 +35,7 @@ export const VOCAB = {
   pl: {
     vault: "Konto Airlock", vaultSub: "Trzyma przelew, gdy agent go sprawdza",
     send: "Wyślij", sendSub: "Wyślij komukolwiek",
-    deposit: "Wpłać", depositSub: "Przenieś USDC do Airlock",
+    deposit: "Wpłać", depositSub: "Przenieś SOL lub tokeny do Airlock",
     withdraw: "Wypłać", withdrawSub: "Z powrotem do portfela (zawsze pełny czas ochrony)",
     inAir: "W drodze", inAirSub: "Wciąż możesz cofnąć",
     landed: "Dotarł", landedSub: "Odbiorca ma pieniądze",

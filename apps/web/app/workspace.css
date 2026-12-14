@@ -698,3 +698,24 @@
 .fold .report__line:first-child { padding-top:0; }
 .fold .chain-list__row:first-child { padding-top:2px; }
 .fold[open] .fold__hint:not(.is-kept) { display:none; }
+
+/* token switcher: a plain row of pills; the chosen one is solid */
+.asset-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; }
+.asset-tabs button { display:inline-flex; align-items:center; gap:7px; height:38px; margin:0; padding:0 14px 0 9px; border-radius:999px;
+  border:1px solid var(--line-strong); background:var(--surface); color:var(--text-2); font:inherit; font-size:14px; line-height:1; cursor:pointer; }
+.asset-tabs button strong { color:var(--text); font-weight:680; }
+.asset-tabs button span:not(.token-icon) { font-size:13px; color:var(--text-3); }
+.token-icon { flex:none; border-radius:50%; object-fit:cover; display:block; }
+.token-icon--letter { display:inline-grid; place-items:center; font-size:11px; font-weight:750; color:#fff; background:var(--action); }
+.asset-tabs button[aria-checked="true"] { background:var(--text); border-color:var(--text); }
+.asset-tabs button[aria-checked="true"] strong { color:var(--surface); }
+.asset-tabs button[aria-checked="true"] span:not(.token-icon) { color:var(--surface-3); }
+.asset-tabs button:focus-visible { outline:2px solid var(--action); outline-offset:2px; }
+/* on the sky the pills take the hero's ink, so they read in both themes */
+.funds .asset-tabs button { background:color-mix(in srgb, var(--ink) 9%, transparent); border-color:color-mix(in srgb, var(--ink) 24%, transparent); }
+.funds .asset-tabs button strong { color:var(--ink); }
+.funds .asset-tabs button span:not(.token-icon) { color:var(--ink); opacity:.72; }
+.funds .asset-tabs button[aria-checked="true"] { background:var(--ink); border-color:var(--ink); }
+.funds .asset-tabs button[aria-checked="true"] strong, .funds .asset-tabs button[aria-checked="true"] span:not(.token-icon) { color:var(--bg); opacity:1; }
+.amount-display .asset-tabs { justify-content:center; margin:0 0 18px; }
+.value-note { font-size:13px; color:var(--text-3); margin-top:8px; }

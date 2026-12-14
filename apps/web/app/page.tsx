@@ -149,7 +149,7 @@ export default function Landing() {
       <section className={s.hero}>
         <div className={s.copy}>
           <h1>{pl ? <>Ty wysyłasz.<br/>Ja sprawdzam<br/>odbiorcę.</> : <>You hit send.<br/>I check who<br/>gets paid.</>}</h1>
-          <p>{pl ? "Jestem Airlock. Sprawdzam historię portfela w CoinGecko. Jeśli wykryję podejrzany schemat, mogę zwrócić Ci USDC." : "I’m Airlock. I check the wallet’s history with CoinGecko and can return your USDC if I spot a suspicious pattern."}</p>
+          <p>{pl ? "Jestem Airlock. Sprawdzam historię portfela w CoinGecko. Jeśli wykryję podejrzany schemat, mogę zwrócić Ci pieniądze." : "I’m Airlock. I check the wallet’s history with CoinGecko and can return your money if I spot a suspicious pattern."}</p>
           <div className={s.actions}>
             <button className={s.connect} disabled={active}
               onPointerEnter={() => router.prefetch("/app")} onFocus={() => router.prefetch("/app")}

@@ -11,6 +11,7 @@ import { FlightItem, WalletTransferItem } from "@/components/FlightItem";
 import { Companion } from "@/components/Sky";
 import { Skeleton } from "@/components/Skeleton";
 import { Onboarding, type Activation } from "@/components/Onboarding";
+import { AssetTabs, useAssetChoice } from "@/components/AssetPicker";
 import { Tour, TOUR_EVENT } from "@/components/Tour";
 import { Cloud, Fuel, Plane, Shield, Wallet } from "@/components/icons";
 import { useHangar, useWalletTransfers, explainError } from "@/lib/chain";
@@ -56,7 +57,8 @@ function HangarInner() {
     }, 380);
     return () => clearTimeout(timer);
   }, [activation, ready, active, leaving, flyThrough]);
-  const { t, lang, duration, usd } = useT();
+  const { t, lang, duration, token } = useT();
+  const [asset, chooseAsset] = useAssetChoice(h.assets);
   const pl = lang === "pl";
   const plain = useWalletTransfers();
   // The help tour runs only when asked: the "?" button (here) or /app?tour=1 (from another screen).
@@ -75,7 +77,8 @@ function HangarInner() {
   }, [onDashboard]);
   const { publicKey } = useWallet();
   const [faucet, setFaucet] = useState<null | "busy" | "done" | Key>(null);
-  const inAir = h.flights.filter((f) => f.status === "in_air");
+  // what is on the way and what came back, for the token on screen
+  const inAir = h.flights.filter((f) => f.status === "in_air" && f.mint === asset?.mint);
   const onTheWay = inAir.reduce((sum, f) => sum + f.amount, 0);
   // Airlock sends and plain wallet transfers, newest first, in one list.
   const activity = [
@@ -120,18 +123,21 @@ function HangarInner() {
         <Companion>
           <div className="funds">
             <h1 className="hero__label"><Wallet size={22} />{t("walletBalance")}</h1>
-            <div className="hero__amount num" data-tour="balance">{usd(h.walletBalance)}<small>USDC</small></div>
-            {onTheWay > 0 && <div className="row wallet-sum"><Shield size={18}/>{t("onTheWay")} <strong>{usd(onTheWay)} USDC</strong></div>}
-            {h.hangarBalance > 0 && (
-              <div className="row wallet-sum parked">
-                <span>{t("parked")} <strong className="num">{usd(h.hangarBalance)} USDC</strong></span>
-                <Link prefetch={active ? false : null} href="/app/send?home=1">{t("moveToWallet")}</Link>
-              </div>
-            )}
+            {asset && <>
+              <div className="hero__amount num" data-tour="balance">{token(asset.wallet, asset)}<small>{asset.symbol}</small></div>
+              {onTheWay > 0 && <div className="row wallet-sum"><Shield size={18}/>{t("onTheWay")} <strong>{token(onTheWay, asset)} {asset.symbol}</strong></div>}
+              {asset.vault > 0 && (
+                <div className="row wallet-sum parked">
+                  <span>{t("parked")} <strong className="num">{token(asset.vault, asset)} {asset.symbol}</strong></span>
+                  <Link prefetch={active ? false : null} href={`/app/send?home=1&mint=${asset.mint}`}>{t("moveToWallet")}</Link>
+                </div>
+              )}
+            </>}
+            <AssetTabs assets={h.assets} value={asset?.mint} onChange={chooseAsset} balance={(a) => a.wallet} label={t("yourTokens")} />
           </div>
         </Companion>
         <div className="actions">
-          <Link prefetch={active ? false : null} className="btn btn--primary" href="/app/send" data-tour="send"><Plane/>{t("sendProtected")}</Link>
+          <Link prefetch={active ? false : null} className="btn btn--primary" href={asset ? `/app/send?mint=${asset.mint}` : "/app/send"} data-tour="send"><Plane/>{t("sendProtected")}</Link>
           {IS_TEST && (
             <button className="btn btn--soft" disabled={faucet === "busy"} onClick={getTestUsdc}><Fuel/>{faucet === "busy" ? t("requesting") : t("testUsdc")}</button>
           )}
@@ -147,7 +153,7 @@ function HangarInner() {
             <div className="list" data-tour="activity">{activity.map((a) => a.node)}</div>
           ) : <div className="empty" data-tour="activity">
             <Cloud size={38}/><strong>{t("noFlights")}</strong>
-            <span>{pl ? "Tu zobaczysz status każdego przelewu." : "Track each transfer here once you send USDC."}</span>
+            <span>{pl ? "Tu zobaczysz status każdego przelewu." : "Track each transfer here once you send something."}</span>
           </div>}
         </section>
         <section className="work-panel policy">
