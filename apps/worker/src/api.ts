@@ -228,6 +228,7 @@ export function createApp(deps: ApiDeps) {
       try {
         return c.json(await deps.faucet(new PublicKey(b.owner)));
       } catch (e) {
+        console.error(`[faucet] ${b.owner}: ${String((e as Error).message ?? e).slice(0, 300)}`); // e.g. the crank ran out of SOL
         return c.json({ ok: false, error: String((e as Error).message ?? e).slice(0, 200) }, 500);
       }
     });

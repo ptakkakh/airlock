@@ -80,7 +80,6 @@ export async function faucet(owner: PublicKey, usdc = 100): Promise<{ ok: boolea
   // fees and rent (vault + token accounts), once per address per process
   const gas: TransactionInstruction[] = [];
   if (!sol && CLUSTER === "devnet" && bal < GAS_LAMPORTS && !gasGiven.has(owner.toBase58())) {
-    gasGiven.add(owner.toBase58());
     gas.push(SystemProgram.transfer({ fromPubkey: CRANK.publicKey, toPubkey: owner, lamports: GAS_LAMPORTS }));
     sol = true;
   }
@@ -90,5 +89,7 @@ export async function faucet(owner: PublicKey, usdc = 100): Promise<{ ok: boolea
     ixCreateAtaIdempotent(CRANK.publicKey, owner, USDC_MINT),
     ixMintTo(USDC_MINT, ata(owner, USDC_MINT), CRANK.publicKey, BigInt(Math.round(usdc * 1e6))),
   ], [CRANK]);
+  // only once the SOL has actually landed: a failed send (e.g. the crank ran dry) must not lock the wallet out
+  if (gas.length) gasGiven.add(owner.toBase58());
   return { ok: true, sig, sol };
 }
