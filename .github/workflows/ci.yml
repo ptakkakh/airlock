@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -58,9 +59,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          types="$(gh api "repos/$REPO/pulls/$PR/commits" --jq '.[].commit.message' | sed -n 's/^ *update-type: version-update:semver-//p' | sort -u)"
-          echo "update types: ${types:-none}"
-          if [ -z "$types" ]; then echo "no update metadata; leaving it for a person"; exit 0; fi
-          case "$HEAD_REF" in dependabot/github_actions/*) allowed='^(patch|minor|major)$' ;; *) allowed='^(patch|minor)$' ;; esac
-          if printf '%s\n' "$types" | grep -Evq "$allowed"; then echo "contains a major update; leaving it for a person"; exit 0; fi
+          # One verdict per dependency: a major bump is fine only for dev tooling (types, test runners),
+          # which CI above has just built and tested; a major bump of anything the app runs waits for a person.
+          verdicts="$(gh api "repos/$REPO/pulls/$PR/commits" --jq '.[].commit.message' | awk '
+            /^ *- dependency-name:/ { name = $3; kind = "" }
+            /^ *dependency-type:/   { kind = $2 }
+            /^ *update-type: version-update:semver-/ {
+              bump = $2; sub(/version-update:semver-/, "", bump)
+              print ((bump == "major" && kind != "direct:development") ? "hold" : "ok"), name, bump, kind
+            }')"
+          printf '%s\n' "${verdicts:-none}"
+          if [ -z "$verdicts" ]; then echo "no update metadata; leaving it for a person"; exit 0; fi
+          case "$HEAD_REF" in dependabot/github_actions/*) ;; *)
+            if printf '%s\n' "$verdicts" | grep -q '^hold '; then echo "a runtime dependency jumps a major version; leaving it for a person"; exit 0; fi ;;
+          esac
           gh pr merge "$PR" --repo "$REPO" --squash --match-head-commit "$HEAD_SHA"

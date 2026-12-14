@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://airlock-usdc.vercel.app/"><b>Demo bez portfela</b></a> ·
+  <a href="https://airlock-app.vercel.app/"><b>Demo bez portfela</b></a> ·
   <a href="#jak-używamy-coingecko-api"><b>Dane CoinGecko</b></a> ·
   <a href="#jak-używamy-solany"><b>Program na Solanie</b></a> ·
   <a href="#jak-decyduje-agent"><b>Reguły decyzji</b></a> ·

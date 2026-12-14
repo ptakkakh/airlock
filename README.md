@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://airlock-usdc.vercel.app/"><b>Try the wallet-free demo</b></a> ·
+  <a href="https://airlock-app.vercel.app/"><b>Try the wallet-free demo</b></a> ·
   <a href="#how-coingecko-api-is-used"><b>CoinGecko data</b></a> ·
   <a href="#how-solana-is-used"><b>Solana program</b></a> ·
   <a href="#how-the-agent-decides"><b>Decision rules</b></a> ·
