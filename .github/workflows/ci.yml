@@ -37,3 +37,30 @@ jobs:
         run: pnpm run typecheck
       - name: Build the wallet-enabled web app
         run: pnpm --filter @airlock/web build
+
+  # Merges a Dependabot PR once `verify` has passed on it. GitHub's own auto-merge needs a paid plan
+  # for private repositories, so this job does the same thing. Patch and minor npm/cargo bumps merge;
+  # major ones wait for a person, except GitHub Actions, whose majors are exercised by this very run.
+  dependabot-merge:
+    needs: verify
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge if every update in it is allowed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          types="$(gh api "repos/$REPO/pulls/$PR/commits" --jq '.[].commit.message' | sed -n 's/^ *update-type: version-update:semver-//p' | sort -u)"
+          echo "update types: ${types:-none}"
+          if [ -z "$types" ]; then echo "no update metadata; leaving it for a person"; exit 0; fi
+          case "$HEAD_REF" in dependabot/github_actions/*) allowed='^(patch|minor|major)$' ;; *) allowed='^(patch|minor)$' ;; esac
+          if printf '%s\n' "$types" | grep -Evq "$allowed"; then echo "contains a major update; leaving it for a person"; exit 0; fi
+          gh pr merge "$PR" --repo "$REPO" --squash --match-head-commit "$HEAD_SHA"
