@@ -24,6 +24,10 @@
 </p>
 
 <p align="center">
+  <sub>The live app at <a href="https://airlock-app.vercel.app/app">airlock-app.vercel.app/app</a> runs on Solana devnet with a test wallet, a test-USDC faucet (rate-limited) and the real agent. The agent service runs on the author's own machine, so if the live send does not respond, the wallet-free demo on the landing page still works and the recorded runs are in <a href="#what-it-did-on-devnet">Results</a>.</sub>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/solana-devnet-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="Solana devnet">
   <a href="https://www.coingecko.com/en/api/?utm_source=airlock&utm_medium=referral"><img src="https://img.shields.io/badge/data-CoinGecko%20API-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="Data: CoinGecko API"></a>
   <img src="https://img.shields.io/badge/anchor-1.2-3a6df0?style=for-the-badge&labelColor=0b1d4a" alt="Anchor 1.2">
