@@ -4,10 +4,12 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { PublicKey } from "@solana/web3.js";
 import type { RadioLine } from "@airlock/shared";
 import { db, evidenceStore, flights, now, radio, telegram } from "./db.js";
 import { publicSettings, saveSettings, type SaveBody } from "./llm.js";
+import { clientIp, RateLimiter } from "./ratelimit.js";
 import { AGENT, ALLOWED_ORIGINS, CLUSTER, COINGECKO_API_KEY, CRANK, INTERNAL_SECRET, IS_TEST, PROGRAM_ID, RECHECK_MIN_SECS, TELEGRAM_BOT_USERNAME } from "./env.js";
 
 export interface RadarSummary {
@@ -222,12 +224,25 @@ export function createApp(deps: ApiDeps) {
   });
 
   if (IS_TEST) {
+    // the faucet spends the crank's SOL: limit per address, per client IP and overall (per hour, in memory)
+    const HOUR = 3_600_000;
+    const perAddr = new RateLimiter({ max: Number(process.env.FAUCET_PER_ADDRESS_HOUR ?? 2), windowMs: HOUR });
+    const perIp = new RateLimiter({ max: Number(process.env.FAUCET_PER_IP_HOUR ?? 6), windowMs: HOUR });
+    const overall = new RateLimiter({ max: Number(process.env.FAUCET_TOTAL_HOUR ?? 20), windowMs: HOUR });
     app.post("/dev/faucet", async (c) => {
       const b = await body(c);
       if (!isPk(b.owner)) return c.json({ ok: false, error: "owner must be a Solana address" }, 400);
+      let peer: string | undefined;
+      try { peer = getConnInfo(c).remote.address; } catch { /* not a node server (tests) */ }
+      const ip = clientIp(peer, c.req.header("x-forwarded-for"));
+      const addr = String(b.owner);
+      if (!perAddr.take(addr)) return c.json({ ok: false, error: "faucet limit for this address, try again later" }, 429);
+      if (!perIp.take(ip)) { perAddr.refund(addr); return c.json({ ok: false, error: "faucet limit for this network, try again later" }, 429); }
+      if (!overall.take("all")) { perAddr.refund(addr); perIp.refund(ip); return c.json({ ok: false, error: "the test faucet is busy, try again later" }, 429); }
       try {
         return c.json(await deps.faucet(new PublicKey(b.owner)));
       } catch (e) {
+        perAddr.refund(addr); perIp.refund(ip); overall.refund("all");
         console.error(`[faucet] ${b.owner}: ${String((e as Error).message ?? e).slice(0, 300)}`); // e.g. the crank ran out of SOL
         return c.json({ ok: false, error: String((e as Error).message ?? e).slice(0, 200) }, 500);
       }

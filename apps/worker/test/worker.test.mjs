@@ -269,6 +269,30 @@ test("API contract (in-memory db)", async () => {
   assert.ok(cors.headers.get("access-control-allow-origin"));
 });
 
+test("faucet is rate limited per address, per IP and overall", async () => {
+  const { RateLimiter, clientIp } = await import("../dist/ratelimit.js");
+  let t = 0;
+  const rl = new RateLimiter({ max: 2, windowMs: 1000 }, () => t);
+  assert.ok(rl.take("a")); assert.ok(rl.take("a")); assert.equal(rl.take("a"), false);
+  assert.ok(rl.take("b"));
+  t = 1500;
+  assert.ok(rl.take("a"), "window slides");
+  rl.refund("a"); assert.ok(rl.take("a"));
+  assert.equal(clientIp("127.0.0.1", "9.9.9.9, 1.2.3.4"), "1.2.3.4");
+  assert.equal(clientIp("8.8.8.8", "1.2.3.4"), "8.8.8.8", "XFF is ignored unless the peer is the local proxy");
+
+  let calls = 0;
+  const app = API.createApp({ enqueue: () => true, isBusy: () => false, upsertFromChain: async () => ({ found: false, isNew: false }), faucet: async () => { calls++; return { ok: true }; }, status: () => ({}) });
+  const f = (owner) => app.request("/dev/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ owner }) });
+  const o1 = pk();
+  assert.equal((await f(o1)).status, 200);
+  assert.equal((await f(o1)).status, 200);
+  assert.equal((await f(o1)).status, 429, "third call for the same address in an hour");
+  assert.equal(calls, 2);
+  for (let i = 0; i < 10; i++) await f(pk());
+  assert.ok(calls <= 6, "per-IP cap held (calls=" + calls + ")");
+});
+
 test("budget exhausted mid-investigation ⇒ data incomplete ⇒ never refund", async () => {
   const { R, world } = muleWorld();
   const ctx = S.newCtx(3, 40, 60_000);
