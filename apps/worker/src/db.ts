@@ -1,11 +1,13 @@
-// SQLite (node:sqlite, no native build): flights, decisions, radio log, owner cache, telegram links, sampler.
-import { DatabaseSync } from "node:sqlite";
+// Storage: flights, decisions, radio log, owner cache, telegram links, sampler, agent settings, run journal.
+// One SQL dialect, two drivers: node:sqlite (Node process, default) and the SQL storage of a Cloudflare
+// Durable Object (setDriver, see cf/). Nothing else in the worker knows which one is in use.
 import type { Decision, ExplanationCard, FlightDto, FlightStatus, RadioLine } from "@airlock/shared";
 import { DB_PATH } from "./env.js";
 
-export const db = new DatabaseSync(DB_PATH);
-db.exec(`
-PRAGMA journal_mode = WAL;
+export interface Stmt { run(...a: any[]): { changes: number | bigint }; get(...a: any[]): any; all(...a: any[]): any[] }
+export interface Db { exec(sql: string): void; prepare(sql: string): Stmt }
+
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS flights (
   pending TEXT PRIMARY KEY, vault TEXT, owner TEXT, recipient TEXT, mint TEXT, amount REAL, nonce INTEGER,
   created_ts INTEGER, floor_ts INTEGER, max_ts INTEGER, release_ts INTEGER, is_self INTEGER, kind INTEGER,
@@ -23,11 +25,38 @@ CREATE INDEX IF NOT EXISTS tg_links_chat ON tg_links(chat_id);
 CREATE TABLE IF NOT EXISTS tg_chats (chat_id TEXT PRIMARY KEY, lang TEXT);
 CREATE TABLE IF NOT EXISTS sampler (recipient TEXT PRIMARY KEY, seen_at INTEGER, decision TEXT, hypothesis TEXT, evaluated_at INTEGER, reviewed TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
-`);
-// Airlock started as USDC-only: rows from that time are USDC with 6 decimals.
-for (const col of ["symbol TEXT DEFAULT 'USDC'", "decimals INTEGER DEFAULT 6"]) {
-  try { db.exec(`ALTER TABLE flights ADD COLUMN ${col}`); } catch { /* already there */ }
+CREATE TABLE IF NOT EXISTS agent_settings (
+  owner TEXT PRIMARY KEY, model TEXT, api_key_enc TEXT, key_last4 TEXT, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runs (pending TEXT PRIMARY KEY, mode TEXT, t0 INTEGER, attempts INTEGER DEFAULT 0, radio_n INTEGER DEFAULT 0, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS journal (run TEXT, seq INTEGER, key TEXT, status INTEGER, ct TEXT, body TEXT, err TEXT, t INTEGER, ms INTEGER, PRIMARY KEY (run, seq));
+`;
+
+let driver: Db | null = null;
+
+/** Run the schema on a driver (idempotent) and add columns of older versions. */
+export function initSchema(d: Db): Db {
+  for (const stmt of SCHEMA.split(/;\s*\n/).map((x) => x.trim()).filter(Boolean)) d.exec(stmt);
+  // Airlock started as USDC-only: rows from that time are USDC with 6 decimals.
+  for (const col of ["symbol TEXT DEFAULT 'USDC'", "decimals INTEGER DEFAULT 6"]) {
+    try { d.exec(`ALTER TABLE flights ADD COLUMN ${col}`); } catch { /* already there */ }
+  }
+  return d;
 }
+
+/** Use another storage (Durable Object SQL). Call before anything touches the database. */
+export function setDriver(d: Db) { driver = initSchema(d); }
+
+function nodeSqlite(): Db {
+  // loaded at run time so that bundles for other runtimes never see node:sqlite
+  const { DatabaseSync } = (process as any).getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const d = new DatabaseSync(DB_PATH);
+  d.exec("PRAGMA journal_mode = WAL");
+  return initSchema(d as unknown as Db);
+}
+
+const drv = (): Db => (driver ??= nodeSqlite());
+export const db: Db = { exec: (s) => drv().exec(s), prepare: (s) => drv().prepare(s) };
 
 type Row = Record<string, any>;
 
@@ -86,6 +115,12 @@ export const radio = {
   list(pending: string): RadioLine[] {
     return (db.prepare("SELECT * FROM radio WHERE pending = ? ORDER BY id ASC LIMIT 500").all(pending) as Row[]).map((r) => ({
       pending: r.pending, ts: r.ts, kind: r.kind, text: r.text, meta: r.meta ? JSON.parse(r.meta) : undefined,
+    }));
+  },
+  /** lines after a row id (SSE resume via Last-Event-ID) */
+  listAfter(pending: string, afterId: number): { id: number; line: RadioLine }[] {
+    return (db.prepare("SELECT * FROM radio WHERE pending = ? AND id > ? ORDER BY id ASC LIMIT 500").all(pending, afterId) as Row[]).map((r) => ({
+      id: Number(r.id), line: { pending: r.pending, ts: r.ts, kind: r.kind, text: r.text, meta: r.meta ? JSON.parse(r.meta) : undefined },
     }));
   },
   subscribe(pending: string, f: Listener) {
@@ -161,3 +196,32 @@ export const kv = {
 };
 
 export const now = () => Math.floor(Date.now() / 1000);
+
+// ------------------------------------------------------------------ resumable agent runs (Durable Object driver)
+
+export interface RunRow { pending: string; mode: "full" | "recheck"; t0: number; attempts: number; radioN: number; createdAt: number }
+const toRun = (r: Row): RunRow => ({ pending: r.pending, mode: r.mode, t0: r.t0, attempts: r.attempts, radioN: r.radio_n, createdAt: r.created_at });
+export const runs = {
+  add(pending: string, mode: "full" | "recheck"): boolean {
+    if (db.prepare("SELECT 1 AS x FROM runs WHERE pending = ?").get(pending)) return false;
+    db.prepare("INSERT INTO runs (pending, mode, t0, attempts, radio_n, created_at) VALUES (?,?,?,?,?,?)").run(pending, mode, now(), 0, 0, now());
+    return true;
+  },
+  has: (pending: string) => !!db.prepare("SELECT 1 AS x FROM runs WHERE pending = ?").get(pending),
+  next(): RunRow | null { const r = db.prepare("SELECT * FROM runs ORDER BY created_at ASC, rowid ASC LIMIT 1").get() as Row | undefined; return r ? toRun(r) : null; },
+  count: () => Number((db.prepare("SELECT COUNT(*) AS n FROM runs").get() as Row).n),
+  bump(pending: string) { db.prepare("UPDATE runs SET attempts = attempts + 1 WHERE pending = ?").run(pending); },
+  setRadio(pending: string, n: number) { db.prepare("UPDATE runs SET radio_n = ? WHERE pending = ?").run(n, pending); },
+  finish(r: RunRow) {
+    db.prepare("DELETE FROM journal WHERE run = ?").run(`${r.pending}:${r.t0}`);
+    db.prepare("DELETE FROM runs WHERE pending = ?").run(r.pending);
+  },
+};
+export const journalStore = {
+  load(run: string) {
+    return (db.prepare("SELECT key, status, ct, body, err, t, ms FROM journal WHERE run = ? ORDER BY seq ASC").all(run) as Row[]).map((r) => ({ key: r.key, status: r.status, ct: r.ct, body: r.body, err: r.err, t: r.t, ms: r.ms }));
+  },
+  append(run: string, seq: number, e: { key: string; status: number; ct: string; body: string; err: string; t: number; ms: number }) {
+    db.prepare("INSERT OR REPLACE INTO journal (run, seq, key, status, ct, body, err, t, ms) VALUES (?,?,?,?,?,?,?,?,?)").run(run, seq, e.key, e.status, e.ct, e.body, e.err, e.t, e.ms);
+  },
+};

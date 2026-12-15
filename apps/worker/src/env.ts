@@ -38,6 +38,9 @@ export const WEB_APP_URL = str("WEB_APP_URL", "http://localhost:3000");
 export const ALLOWED_ORIGINS = str("ALLOWED_ORIGINS", "*");
 
 function loadKeypair(envKey: string, fallbackName: string): Keypair | null {
+  // hosted without a disk (Cloudflare): the keypair JSON array is a secret, e.g. AGENT_KEYPAIR_JSON
+  const inline = str(envKey.replace(/_PATH$/, "_JSON"));
+  if (inline) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(inline)));
   const candidates = [str(envKey), resolve(process.cwd(), `../../keys/${fallbackName}.json`)].filter(Boolean);
   for (const p of candidates) {
     if (existsSync(p)) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(p, "utf8"))));

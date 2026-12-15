@@ -1,0 +1,33 @@
+# Airlock worker on Cloudflare: one Durable Object (SQL storage) = API + agent runs + crank.
+# Deploy: pnpm --filter @airlock/worker run cf:deploy   (secrets: see deploy/cloudflare.md)
+name = "airlock-worker"
+main = "src/cf/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[observability]
+enabled = true
+
+# the crank (release of due transfers), chain reconciliation and hourly re-checks
+[triggers]
+crons = ["* * * * *"]
+
+[[durable_objects.bindings]]
+name = "TOWER"
+class_name = "Tower"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Tower"]
+
+[vars]
+SOLANA_CLUSTER = "devnet"
+PROGRAM_ID = "toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3"
+COINGECKO_BASE_URL = "https://pro-api.coingecko.com/api/v3"
+CG_HISTORY_START = "2024-06-01"
+OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash"
+TELEGRAM_BOT_USERNAME = "airlock_transfers_bot"
+WEB_APP_URL = "https://airlock-app.vercel.app"
+ALLOWED_ORIGINS = "https://airlock-app.vercel.app"
+FAUCET_TOTAL_HOUR = "6"

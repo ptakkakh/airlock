@@ -22,10 +22,6 @@ const SECRET = process.env.SETTINGS_SECRET || process.env.INTERNAL_SECRET || "ai
 
 export interface LlmConfig { apiKey: string; model: string; source: "server" | "owner" }
 
-db.exec(`CREATE TABLE IF NOT EXISTS agent_settings (
-  owner TEXT PRIMARY KEY, model TEXT, api_key_enc TEXT, key_last4 TEXT, updated_at INTEGER NOT NULL
-)`);
-
 // ------------------------------------------------------------------ key encryption at rest
 
 const aesKey = createHash("sha256").update(`airlock-settings:${SECRET}`).digest();

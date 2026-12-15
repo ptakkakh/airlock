@@ -9,6 +9,7 @@ import { chainNow, explainTxError, fetchPending, sendTx } from "./chain.js";
 import { enqueue } from "./agent.js";
 import { resolveClosed } from "./listener.js";
 import { notifyStatus } from "./notify.js";
+import { remaining } from "./runtime.js";
 
 export async function crankOnce(): Promise<{ released: string[]; failed: string[] }> {
   const released: string[] = [], failed: string[] = [];
@@ -16,6 +17,7 @@ export async function crankOnce(): Promise<{ released: string[]; failed: string[
   const t = await chainNow();
   for (const f of flights.inAir()) {
     if (f.releaseTs > t) continue;
+    if (remaining() < 10) break; // out of outgoing requests for this invocation (Cloudflare): the rest waits for the next tick
     const acc = await fetchPending(f.pending).catch(() => null);
     if (!acc) {
       const { status, sig } = await resolveClosed(f.pending);

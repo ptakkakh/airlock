@@ -9,6 +9,7 @@ import { conn, fetchPending, pendingToFlight } from "./chain.js";
 import { enqueue } from "./agent.js";
 import { tokenMeta } from "./tokens.js";
 import { notifyStatus } from "./notify.js";
+import { remaining } from "./runtime.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -78,13 +79,15 @@ export async function handleLogs(logs: string[], signature: string) {
 export async function reconcile() {
   const accs = await conn.getProgramAccounts(PROGRAM_ID, { commitment: "confirmed", filters: [{ dataSize: PENDING_SIZE }] });
   const live = new Set<string>();
+  let complete = true;
   for (const { pubkey, account } of accs) {
+    live.add(pubkey.toBase58());
     const pending = pubkey.toBase58();
-    live.add(pending);
     let acc;
     try { acc = decodePending(account.data); } catch { continue; }
     const row = flights.raw(pending);
     if (!row) {
+      if (remaining() < 15) { complete = false; continue; } // out of outgoing requests: pick it up next time
       flights.upsert(pendingToFlight(pending, acc, await tokenMeta(acc.mint.toBase58())));
       radio.push({ pending, ts: now(), kind: "thought", text: "Flight picked up by reconciliation." });
       enqueue(pending, "full");
@@ -92,8 +95,10 @@ export async function reconcile() {
       flights.setRelease(pending, acc.releaseTs);
     }
   }
+  if (!complete) return;
   for (const f of flights.inAir()) {
     if (live.has(f.pending)) continue;
+    if (remaining() < 15) break;
     const { status, sig } = await resolveClosed(f.pending);
     flights.setStatus(f.pending, status, sig ?? undefined);
     notifyStatus(f.pending, status, sig);

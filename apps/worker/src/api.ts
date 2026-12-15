@@ -4,10 +4,9 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
-import { getConnInfo } from "@hono/node-server/conninfo";
 import { PublicKey } from "@solana/web3.js";
 import type { RadioLine } from "@airlock/shared";
-import { db, evidenceStore, flights, now, radio, telegram } from "./db.js";
+import { db, evidenceStore, flights, kv, now, radio, telegram } from "./db.js";
 import { publicSettings, saveSettings, type SaveBody } from "./llm.js";
 import { clientIp, RateLimiter } from "./ratelimit.js";
 import { AGENT, ALLOWED_ORIGINS, CLUSTER, COINGECKO_API_KEY, CRANK, INTERNAL_SECRET, IS_TEST, PROGRAM_ID, RECHECK_MIN_SECS, TELEGRAM_BOT_USERNAME } from "./env.js";
@@ -32,6 +31,10 @@ export interface ApiDeps {
   /** names, decimals and USD prices of mints (the wallet shows tokens nobody hard-coded) */
   tokens?(mints: string[]): Promise<unknown[]>;
   status(): Record<string, unknown>;
+  /** address of the connecting client when the platform knows it (Node socket); behind Cloudflare the cf-connecting-ip header is used */
+  peer?(c: any): string | undefined;
+  /** keep the faucet quotas in the database (a hosted worker is restarted often) instead of in memory */
+  persistLimits?: boolean;
 }
 
 const isPk = (s: unknown): s is string => {
@@ -90,20 +93,19 @@ export function createApp(deps: ApiDeps) {
 
   app.get("/flights/:id/radio/stream", (c) => {
     const id = c.req.param("id");
+    // resume after the last line a reconnecting EventSource has seen
+    let last = Number(c.req.header("last-event-id") ?? 0) || 0;
     return streamSSE(c, async (stream) => {
-      const queue: RadioLine[] = [];
       let wake: (() => void) | null = null;
-      const unsub = radio.subscribe(id, (l) => { queue.push(l); wake?.(); });
+      const unsub = radio.subscribe(id, () => wake?.());
       let open = true;
       stream.onAbort(() => { open = false; wake?.(); });
-      // replay history first so a late subscriber sees the whole investigation
-      for (const l of radio.list(id)) await stream.writeSSE({ data: JSON.stringify(l) });
+      const until = Date.now() + 4 * 60_000; // the client reconnects (and resumes) after this
       try {
-        while (open) {
-          while (queue.length) await stream.writeSSE({ data: JSON.stringify(queue.shift()) });
-          await new Promise<void>((r) => { wake = r; setTimeout(r, 15_000); });
+        while (open && Date.now() < until) {
+          for (const r of radio.listAfter(id, last)) { last = r.id; await stream.writeSSE({ id: String(r.id), data: JSON.stringify(r.line) }); }
+          await new Promise<void>((r) => { wake = r; setTimeout(r, 2_000); });
           wake = null;
-          if (open && !queue.length) await stream.write(": keep-alive\n\n");
         }
       } finally { unsub(); }
     });
@@ -226,14 +228,18 @@ export function createApp(deps: ApiDeps) {
   if (IS_TEST) {
     // the faucet spends the crank's SOL: limit per address, per client IP and overall (per hour, in memory)
     const HOUR = 3_600_000;
-    const perAddr = new RateLimiter({ max: Number(process.env.FAUCET_PER_ADDRESS_HOUR ?? 2), windowMs: HOUR });
-    const perIp = new RateLimiter({ max: Number(process.env.FAUCET_PER_IP_HOUR ?? 6), windowMs: HOUR });
-    const overall = new RateLimiter({ max: Number(process.env.FAUCET_TOTAL_HOUR ?? 20), windowMs: HOUR });
+    const stored = (name: string) => !deps.persistLimits ? undefined : ({
+      get: (k: string): number[] => { try { return JSON.parse(kv.get(`rl:${name}:${k}`) ?? "[]"); } catch { return []; } },
+      set: (k: string, v: number[]) => { kv.set(`rl:${name}:${k}`, JSON.stringify(v)); },
+    });
+    const perAddr = new RateLimiter({ max: Number(process.env.FAUCET_PER_ADDRESS_HOUR ?? 2), windowMs: HOUR }, Date.now, stored("addr"));
+    const perIp = new RateLimiter({ max: Number(process.env.FAUCET_PER_IP_HOUR ?? 6), windowMs: HOUR }, Date.now, stored("ip"));
+    const overall = new RateLimiter({ max: Number(process.env.FAUCET_TOTAL_HOUR ?? 20), windowMs: HOUR }, Date.now, stored("all"));
     app.post("/dev/faucet", async (c) => {
       const b = await body(c);
       if (!isPk(b.owner)) return c.json({ ok: false, error: "owner must be a Solana address" }, 400);
       let peer: string | undefined;
-      try { peer = getConnInfo(c).remote.address; } catch { /* not a node server (tests) */ }
+      try { peer = c.req.header("cf-connecting-ip") ?? deps.peer?.(c); } catch { /* unknown peer (tests) */ }
       const ip = clientIp(peer, c.req.header("x-forwarded-for"));
       const addr = String(b.owner);
       if (!perAddr.take(addr)) return c.json({ ok: false, error: "faucet limit for this address, try again later" }, 429);

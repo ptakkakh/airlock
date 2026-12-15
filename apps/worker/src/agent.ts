@@ -9,6 +9,7 @@ import {
   type CallLog, type Decision, type Evidence, type FlightDto, type GateResult, type Observation,
 } from "@airlock/shared";
 import { evidenceStore, flights, kv, now, radio } from "./db.js";
+import { runNow } from "./runtime.js";
 import { AGENT, CLUSTER, EVIDENCE_DIR, PROGRAM_ID } from "./env.js";
 import { resolveLlm } from "./llm.js";
 import { notifyBot } from "./notify.js";
@@ -106,8 +107,12 @@ const running = new Set<string>();
 const queued = new Map<string, "full" | "recheck">();
 let chain: Promise<void> = Promise.resolve();
 
+/** Where investigations are run: in this process (default) or by another driver (Cloudflare Durable Object alarms). */
+export const scheduler: { enqueue?: (pending: string, mode: "full" | "recheck") => boolean; isBusy?: (pending: string) => boolean } = {};
+
 /** Serialise investigations (one at a time keeps the CoinGecko rate predictable). */
 export function enqueue(pending: string, mode: "full" | "recheck" = "full"): boolean {
+  if (scheduler.enqueue) return scheduler.enqueue(pending, mode);
   if (running.has(pending) || queued.has(pending)) return false;
   queued.set(pending, mode);
   chain = chain.then(async () => {
@@ -120,14 +125,17 @@ export function enqueue(pending: string, mode: "full" | "recheck" = "full"): boo
   });
   return true;
 }
-export const isBusy = (pending: string) => running.has(pending) || queued.has(pending);
+export const isBusy = (pending: string) => (scheduler.isBusy ? scheduler.isBusy(pending) : running.has(pending) || queued.has(pending));
 export const idle = () => chain;
 
 // ------------------------------------------------------------------------------------------- one decision
 
 export interface DecisionOutcome { decision: Decision; evidenceHash: string; action: ChainAction; tx: string | null; obs: Observation }
 
-export async function runDecision(pending: string, mode: "full" | "recheck"): Promise<DecisionOutcome | null> {
+/** Resumable runs (Cloudflare): lines already sent before an earlier pass was suspended are not sent twice. */
+export interface RunProgress { radioSeen: number; onRadio(n: number): void }
+
+export async function runDecision(pending: string, mode: "full" | "recheck", progress?: RunProgress): Promise<DecisionOutcome | null> {
   // refresh from chain first (the window may have changed or the flight may be gone)
   const acc = await fetchPending(pending);
   const row = flights.raw(pending);
@@ -142,12 +150,17 @@ export async function runDecision(pending: string, mode: "full" | "recheck"): Pr
     contact: (row.contact as string | null) ?? null, previousR1PassTs: (row.r1_pass_ts as number | null) ?? null,
     mint: mainnetMintOf(CLUSTER, f.mint),
   };
-  const push = (kind: "call" | "thought" | "decision" | "tx" | "error", text: string, meta?: Record<string, unknown>) => radio.push({ pending, ts: now(), kind, text, meta });
+  let lineNo = 0;
+  const push = (kind: "call" | "thought" | "decision" | "tx" | "error", text: string, meta?: Record<string, unknown>) => {
+    lineNo++;
+    if (progress && lineNo <= progress.radioSeen) return;
+    radio.push({ pending, ts: now(), kind, text, meta });
+    progress?.onRadio(lineNo);
+  };
   const cache = mode === "recheck" ? loadCache(pending) : null;
   const llmCfg = resolveLlm(f.owner);
-  const opts: InvestigateOpts = { mode, cache, radio: push, llmCfg };
+  const opts: InvestigateOpts = { mode, cache, radio: push, llmCfg, now: runNow() };
   const inv = await investigate(subj, opts);
-  kv.set(`obs:${pending}`, JSON.stringify(inv.cache));
 
   const g = evaluate(inv.obs);
   const card = buildCard(g, inv.calls, f.label);
@@ -157,7 +170,7 @@ export async function runDecision(pending: string, mode: "full" | "recheck"): Pr
     const h = await llmHeadline(headlinePrompt(f, g), llmCfg);
     if (h && validateLlmText(h, g.metrics)) { card.headline = `${h} · ${card.headline.split(" · ").pop()}`; llmHeadlineUsed = true; break; }
   }
-  const createdAt = now();
+  const createdAt = runNow();
   // record what actually ran: a configured model that errored is not "used"
   const model = !llmCfg ? "none (fixed plan)"
     : inv.llmUsed ? `${llmCfg.model} via OpenRouter (${llmCfg.source} key)${llmHeadlineUsed ? "" : ", template headline"}`
@@ -169,15 +182,16 @@ export async function runDecision(pending: string, mode: "full" | "recheck"): Pr
   };
   const { json, hash, hex } = evidenceHash(ev);
   evidenceStore.put(hex, pending, json);
-  try { mkdirSync(EVIDENCE_DIR, { recursive: true }); writeFileSync(join(EVIDENCE_DIR, `${hex}.json`), json); } catch (e) {
-    push("error", `Could not write evidence file: ${String((e as Error).message).slice(0, 120)}`);
+  if (EVIDENCE_DIR) { // empty = no files (hosted: the evidence is served from the database)
+    try { mkdirSync(EVIDENCE_DIR, { recursive: true }); writeFileSync(join(EVIDENCE_DIR, `${hex}.json`), json); } catch (e) {
+      push("error", `Could not write evidence file: ${String((e as Error).message).slice(0, 120)}`);
+    }
   }
 
   const r1Core = g.r1.passesInARow > 0;
   const r1PassTs = r1Core ? (subj.previousR1PassTs ?? inv.obs.now) : null;
   // "changed" also when the previous decision never made it on-chain (e.g. fee payer had no SOL)
   const decisionChanged = row.decision !== g.decision || !kv.get(`anchored:${pending}`);
-  flights.setDecision(pending, { decision: g.decision, card, evidenceHash: hex, r1PassTs });
   push("decision", `${card.headline} — evidence ${hex.slice(0, 8)}…`, { decision: g.decision, hypothesis: g.hypothesis, evidenceHash: hex, rule: ev.rule });
 
   // ---------------- on-chain
@@ -189,7 +203,10 @@ export async function runDecision(pending: string, mode: "full" | "recheck"): Pr
   } else {
     push("thought", `No transaction: ${action.reason}.`);
   }
-  void notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx });
+  // stored only now: a run that is resumed (see runtime.ts) must read the same flight state in every pass
+  flights.setDecision(pending, { decision: g.decision, card, evidenceHash: hex, r1PassTs });
+  kv.set(`obs:${pending}`, JSON.stringify(inv.cache));
+  await notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx });
   return { decision: g.decision, evidenceHash: hex, action, tx, obs: inv.obs };
 }
 

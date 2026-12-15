@@ -1,19 +1,11 @@
 // Internal HTTP server for the worker: POST /notify (x-internal-secret), GET /health.
 
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { checkSecret, formatNotify, parseLang, type ChatRef, type Message, type Notify } from "./format.js";
+import { checkSecret, type Notify } from "./format.js";
+import { handleNotify, type ServerDeps } from "./notify.js";
 
-/** Sends one message; returns false when it could not be delivered. */
-export type Send = (chatId: string, m: Message) => Promise<boolean>;
-
-export interface ServerDeps {
-  secret: string;
-  webAppUrl: string;
-  /** null = bot disabled (no token and no dry run): /notify answers delivered:0. */
-  send: Send | null;
-  lookupChats(owner: string): Promise<ChatRef[]>;
-  status(): Record<string, unknown>;
-}
+export { handleNotify };
+export type { Send, ServerDeps } from "./notify.js";
 
 const readBody = (req: IncomingMessage, limit = 64 * 1024) =>
   new Promise<string>((resolve, reject) => {
@@ -23,19 +15,6 @@ const readBody = (req: IncomingMessage, limit = 64 * 1024) =>
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
-
-export async function handleNotify(n: Notify, d: ServerDeps): Promise<{ ok: true; delivered: number; skipped?: string }> {
-  if (!d.send) return { ok: true, delivered: 0, skipped: "bot disabled" };
-  if (!n || typeof n !== "object" || typeof n.owner !== "string" || typeof n.pending !== "string") return { ok: true, delivered: 0, skipped: "bad payload" };
-  if (!formatNotify(n, "pl", d.webAppUrl)) return { ok: true, delivered: 0, skipped: `unknown type ${String((n as { type?: unknown }).type)}` };
-  const chats = Array.isArray(n.chats) ? n.chats : await d.lookupChats(n.owner).catch(() => []);
-  let delivered = 0;
-  for (const c of chats) {
-    const m = formatNotify(n, parseLang(c.lang) ?? "pl", d.webAppUrl)!;
-    if (await d.send(String(c.chatId), m).catch(() => false)) delivered++;
-  }
-  return { ok: true, delivered };
-}
 
 export function startServer(port: number, d: ServerDeps): Server {
   const srv = createServer(async (req, res) => {

@@ -6,11 +6,12 @@ import { resolve } from "node:path";
 import { Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { ata, ixCreateAtaIdempotent, TOKEN_PROGRAM_ID } from "@airlock/shared";
 import { CLUSTER, CRANK, IS_TEST, USDC_MINT } from "./env.js";
-import { conn, sendTx } from "./chain.js";
+import { conn, confirmSig, sendTx } from "./chain.js";
+import { kv } from "./db.js";
 
 const TOKEN = new PublicKey(TOKEN_PROGRAM_ID);
 const GAS_LAMPORTS = 0.03 * LAMPORTS_PER_SOL;
-const gasGiven = new Set<string>();
+const gasGiven = { has: (a: string) => !!kv.get(`gas:${a}`), add: (a: string) => kv.set(`gas:${a}`, "1") };
 
 function loadMintKeypair(): Keypair | null {
   const p = (process.env.TEST_MINT_KEYPAIR_PATH ?? "").trim() || resolve(process.cwd(), "../../keys/test-mint.json");
@@ -32,7 +33,7 @@ function ixMintTo(mint: PublicKey, dest: PublicKey, authority: PublicKey, amount
 async function airdrop(pk: PublicKey, sol: number): Promise<boolean> {
   try {
     const sig = await conn.requestAirdrop(pk, sol * LAMPORTS_PER_SOL);
-    await conn.confirmTransaction(sig, "confirmed");
+    await confirmSig(sig, 12);
     return true;
   } catch { return false; }
 }

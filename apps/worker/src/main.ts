@@ -3,6 +3,7 @@
 // "incomplete data" card and nothing is ever refunded.
 
 import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { COINGECKO_ATTRIBUTION } from "@airlock/shared";
 import {
   AGENT, CG_HISTORY_START, CLUSTER, COINGECKO_API_KEY, CRANK, DB_PATH, EVIDENCE_DIR, IS_TEST,
@@ -44,6 +45,7 @@ async function main() {
   const app = createApp({
     enqueue, isBusy, upsertFromChain, faucet, tokens: tokenQuotes,
     status: () => ({ ...flags }),
+    peer: (c) => getConnInfo(c).remote.address,
   });
   serve({ fetch: app.fetch, port: WORKER_PORT }, (info) => console.log(`  API listening on http://localhost:${info.port}`));
 

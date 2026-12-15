@@ -21,3 +21,7 @@ docs/screenshots/
 *.tsbuildinfo
 .vercel/
 apps/web/next-env.d.ts
+
+# Cloudflare local state and dev secrets
+.wrangler/
+.dev.vars

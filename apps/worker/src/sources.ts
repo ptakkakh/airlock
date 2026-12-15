@@ -6,11 +6,11 @@ import { Connection, PublicKey, type ParsedAccountData } from "@solana/web3.js";
 import { ata, sha256Hex, T, type CallLog, type CgTransferRow, type Transfer } from "@airlock/shared";
 import { COINGECKO_API_KEY, COINGECKO_BASE_URL, DATA_RPC_URL, MAINNET_USDC } from "./env.js";
 import { ownerCache } from "./db.js";
+import { fetchMs, fetchT, pause, runNow } from "./runtime.js";
 
 export class BudgetExceeded extends Error {}
 
 const STABLE_SYMBOLS = new Set(["USDC", "USDT", "PYUSD", "USDS", "USDG", "FDUSD"]);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface Ctx {
   calls: CallLog[];
@@ -23,8 +23,11 @@ export interface Ctx {
   onCall?: (c: CallLog) => void;
 }
 
+/** A run on Cloudflare is spread over several invocations; its wall-clock deadline is then set to "never" (the request budget still applies). */
+export const limits = { noDeadline: false };
+
 export function newCtx(cgBudget: number = T.investigationMaxCgCalls, rpcBudget: number = T.investigationMaxRpcCalls, ms: number = T.investigationMaxMs, onCall?: (c: CallLog) => void): Ctx {
-  return { calls: [], cgBudget, rpcBudget, deadline: Date.now() + ms, allCgOk: true, paginationComplete: true, budgetExceeded: false, onCall };
+  return { calls: [], cgBudget, rpcBudget, deadline: limits.noDeadline ? Number.MAX_SAFE_INTEGER : Date.now() + ms, allCgOk: true, paginationComplete: true, budgetExceeded: false, onCall };
 }
 
 const cgUsed = (c: Ctx) => c.calls.filter((x) => x.source === "coingecko").length;
@@ -62,17 +65,17 @@ export async function cg<T>(ctx: Ctx, tool: string, path: string, params: Record
   for (let attempt = 0; attempt < 3; attempt++) {
     t0 = Date.now();
     try {
-      const r = await fetch(url, { headers: { "x-cg-pro-api-key": COINGECKO_API_KEY, accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+      const r = await globalThis.fetch(url, { headers: { "x-cg-pro-api-key": COINGECKO_API_KEY, accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
       status = r.status;
       text = await r.text();
-      if ((status === 429 || status >= 500) && attempt < 2) { await sleep(500 * 2 ** attempt); continue; }
+      if ((status === 429 || status >= 500) && attempt < 2) { await pause(500 * 2 ** attempt); continue; }
       break;
     } catch {
       status = 0; text = "";
-      if (attempt < 2) await sleep(500 * 2 ** attempt);
+      if (attempt < 2) await pause(500 * 2 ** attempt);
     }
   }
-  logCall(ctx, { url: redact(url), params, ts: now(), status, ms: Date.now() - t0, sha256Body: text ? sha256Hex(text) : "", source: "coingecko", tool });
+  logCall(ctx, { url: redact(url), params, ts: fetchT(), status, ms: fetchMs(Date.now() - t0), sha256Body: text ? sha256Hex(text) : "", source: "coingecko", tool });
   if (status !== 200) return { status, body: null };
   try { return { status, body: JSON.parse(text) as T }; } catch { ctx.allCgOk = false; return { status, body: null }; }
 }
@@ -111,7 +114,7 @@ export async function balances(ctx: Ctx, addr: string): Promise<{ totalValueUsd:
 }
 
 export async function trades(ctx: Ctx, addr: string) {
-  const t = now();
+  const t = runNow();
   const r = await cg<any>(ctx, "trades", `/onchain/networks/solana/wallets/${addr}/trades`, { from: t - 86400, to: t, per_page: 100 });
   return r.body ? ((r.body.data ?? []) as any[]).map((d) => d.attributes ?? d) : null;
 }
@@ -134,17 +137,17 @@ export async function credits(ctx: Ctx) {
 
 // ---------------------------------------------------------------- RPC (mainnet data RPC)
 
-export const dataConn = new Connection(DATA_RPC_URL, "confirmed");
+export const dataConn = new Connection(DATA_RPC_URL, { commitment: "confirmed", fetch: (...a: Parameters<typeof fetch>) => globalThis.fetch(...a) });
 
 async function rpc<T>(ctx: Ctx, tool: string, method: string, f: () => Promise<T>): Promise<T> {
   if (rpcUsed(ctx) >= ctx.rpcBudget) { ctx.budgetExceeded = true; throw new BudgetExceeded(`RPC budget exhausted (${ctx.rpcBudget})`); }
   const t0 = Date.now();
   try {
     const v = await f();
-    logCall(ctx, { url: method, params: {}, ts: now(), status: 200, ms: Date.now() - t0, sha256Body: sha256Hex(JSON.stringify(v ?? null, (_, x) => (typeof x === "bigint" ? x.toString() : x))), source: "rpc", tool });
+    logCall(ctx, { url: method, params: {}, ts: fetchT(), status: 200, ms: fetchMs(Date.now() - t0), sha256Body: sha256Hex(JSON.stringify(v ?? null, (_, x) => (typeof x === "bigint" ? x.toString() : x))), source: "rpc", tool });
     return v;
   } catch (e) {
-    logCall(ctx, { url: method, params: {}, ts: now(), status: 500, ms: Date.now() - t0, sha256Body: "", source: "rpc", tool });
+    logCall(ctx, { url: method, params: {}, ts: fetchT(), status: 500, ms: fetchMs(Date.now() - t0), sha256Body: "", source: "rpc", tool });
     throw e;
   }
 }
@@ -193,7 +196,7 @@ export async function rpcAge(ctx: Ctx, addr: string): Promise<{ floorDays: numbe
       if (page === 4) exhausted = true;
     }
   }
-  return { floorDays: oldest === null ? 0 : (now() - oldest) / 86400, exhausted };
+  return { floorDays: oldest === null ? 0 : (runNow() - oldest) / 86400, exhausted };
 }
 
 /** Freshness canary: recent balance-changing USDC signatures older than 2 min must already be in CoinGecko. */
@@ -202,7 +205,7 @@ export async function freshCanary(ctx: Ctx, addr: string, cgTxs: Set<string>): P
   const sigs = await rpc(ctx, "fresh_canary", "getSignaturesForAddress", () => dataConn.getSignaturesForAddress(usdcAta, { limit: 5 }, "confirmed"));
   const missing: string[] = [];
   for (const s of sigs) {
-    if (s.err || !s.blockTime || now() - s.blockTime < T.canaryLagSecs || now() - s.blockTime > 7 * 86400) continue;
+    if (s.err || !s.blockTime || runNow() - s.blockTime < T.canaryLagSecs || runNow() - s.blockTime > 7 * 86400) continue;
     if (cgTxs.has(s.signature)) continue;
     // only count transactions that actually moved this account's token balance (ATA creation etc. are not transfers)
     const tx = await rpc(ctx, "fresh_canary", "getParsedTransaction", () => dataConn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }));
