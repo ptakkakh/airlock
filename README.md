@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <sub>The live app at <a href="https://airlock-app.vercel.app/app">airlock-app.vercel.app/app</a> runs on Solana devnet with a test wallet, a test-USDC faucet (rate-limited) and the real agent. The agent service runs on the author's own machine, so if the live send does not respond, the wallet-free demo on the landing page still works and the recorded runs are in <a href="#what-it-did-on-devnet">Results</a>.</sub>
+  <sub>The live app at <a href="https://airlock-app.vercel.app/app">airlock-app.vercel.app/app</a> runs on Solana devnet with a test wallet, a test-USDC faucet (rate-limited) and the real agent. The agent, the crank and the Telegram bot run on Cloudflare Workers (see <a href="deploy/cloudflare.md">deploy/cloudflare.md</a>), so nothing depends on the author's computer. The recorded runs are in <a href="#what-it-did-on-devnet">Results</a>.</sub>
 </p>
 
 <p align="center">
@@ -165,7 +165,7 @@ The LLM writes at most one sentence of explanation. Any number in it that is not
 
 ## Telegram
 
-[@airlock_transfers_bot](https://t.me/airlock_transfers_bot) sends the agent's decision and the outcome of every send, with a button that opens the transfer to cancel it. Link a chat from **Limits → Link Telegram**. The bot never signs anything.
+[@airlock_transfers_bot](https://t.me/airlock_transfers_bot) sends the agent's decision and the outcome of every send, with a button that opens the transfer to cancel it. Link a chat from **Limits → Link Telegram**. The bot never signs anything. It runs as a webhook in the Cloudflare worker.
 
 ## Run it locally
 
@@ -238,12 +238,12 @@ See [`.env.example`](.env.example). The important ones:
 |---|---|
 | `chain/` | Anchor program and its integration tests |
 | `packages/shared/` | Types, program client, metrics, gates D/S/R1, evidence hashing, copy |
-| `apps/worker/` | The agent: CoinGecko investigator, OpenRouter model, gates, signer, listener, crank, REST and SSE |
+| `apps/worker/` | The agent: CoinGecko investigator, OpenRouter model, gates, signer, listener, crank, REST and SSE. Runs on Node or as a Cloudflare Durable Object (`src/cf/`) |
 | `apps/web/` | Next.js app: desktop, mobile, Telegram Mini App |
 | `apps/bot/` | Telegram bot |
 | `evidence/` | Evidence files of real decisions, and the CoinGecko hour-one measurements |
 | `scripts/` | Local validator and program build |
-| `deploy/` | Server setup for the worker and bot (systemd, Caddy, HTTPS) and the Vercel guide: [deploy/README.md](deploy/README.md) |
+| `deploy/` | Cloudflare setup for the worker and bot: [deploy/cloudflare.md](deploy/cloudflare.md). Server setup (systemd, Caddy, HTTPS) and the Vercel guide: [deploy/README.md](deploy/README.md) |
 
 ## License
 

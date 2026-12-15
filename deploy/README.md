@@ -1,5 +1,7 @@
 # Deploying Airlock
 
+The worker and the bot now run on Cloudflare, which needs no server: see [cloudflare.md](cloudflare.md). The rest of this page describes the alternative, an always-on Linux server, and the Vercel part (which applies to both).
+
 Two parts, two places:
 
 | Part | Where | Why |
