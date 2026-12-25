@@ -2,46 +2,93 @@
 // reconciliation every 30 s so nothing is missed. New flights are queued for investigation.
 
 import { PublicKey } from "@solana/web3.js";
-import { decodePending, eventsFromLogs, PENDING_SIZE, type FlightStatus } from "@airlock/shared";
-import { flights, now, radio } from "./db.js";
+import { decodePending, eventsFromLogs, PENDING_FILTER, type FlightStatus, type PendingAccount } from "@airlock/shared";
+import { flights, lanes, now, radio, retry } from "./db.js";
 import { PROGRAM_ID } from "./env.js";
-import { conn, fetchPending, pendingToFlight } from "./chain.js";
+import { conn, fetchPending, isForeignVault, knownForeign, pendingToFlight, txLogs } from "./chain.js";
 import { enqueue } from "./agent.js";
 import { tokenMeta } from "./tokens.js";
-import { notifyStatus } from "./notify.js";
+import { forgetNotified, notifyStatus } from "./notify.js";
+import { mark } from "./health.js";
 import { remaining } from "./runtime.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Insert/refresh a flight from its on-chain account. Returns true when it was new. */
-export async function upsertFromChain(pending: string, sig?: string): Promise<{ found: boolean; isNew: boolean }> {
+/** Transactions looked at to find out how a transfer ended. */
+const SCAN = 8;
+/** A lagging RPC node can still show an account for a moment after it was closed. */
+const RESTORE_AFTER_SECS = 120;
+
+/** A send that came through a protected address carries the name the owner gave that address. */
+function nameFromLane(pending: string, acc: PendingAccount) {
+  if (!acc.fromLane) return;
+  const label = lanes.labelFor(acc.vault.toBase58(), acc.recipientOwner.toBase58(), acc.kind);
+  if (label) flights.setLabel(pending, label, null);
+}
+
+/** Insert/refresh a flight from its on-chain account. Transfers of vaults with another agent are left alone. */
+export async function upsertFromChain(pending: string, sig?: string): Promise<{ found: boolean; isNew: boolean; foreign?: boolean }> {
   const acc = await fetchPending(pending);
   if (!acc) return { found: false, isNew: false };
   const isNew = !flights.raw(pending);
+  if (isNew && (await isForeignVault(acc.vault.toBase58()))) return { found: true, isNew: false, foreign: true };
   const f = pendingToFlight(pending, acc, await tokenMeta(acc.mint.toBase58()));
   flights.upsert({ ...f, lastTx: sig ?? null });
   if (isNew) {
+    nameFromLane(pending, acc);
     radio.push({ pending, ts: now(), kind: "thought", text: `New transfer: ${f.amount} ${f.symbol} → ${acc.recipientOwner.toBase58().slice(0, 4)}…${acc.recipientOwner.toBase58().slice(-4)}${acc.isSelf ? " (withdrawal to yourself — always held to the maximum)" : ""}.` });
     enqueue(pending, "full");
   }
   return { found: true, isNew };
 }
 
-/** Status of a flight whose account is gone: look for Released/Refunded in its last transactions. */
-export async function resolveClosed(pending: string): Promise<{ status: FlightStatus; sig: string | null }> {
-  try {
-    const sigs = await conn.getSignaturesForAddress(new PublicKey(pending), { limit: 10 }, "confirmed");
-    for (const s of sigs) {
-      if (s.err) continue;
-      const tx = await conn.getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
-      for (const ev of eventsFromLogs(tx?.meta?.logMessages ?? [])) {
-        if (ev.name === "Released" && ev.pending.toBase58() === pending) return { status: "landed", sig: s.signature };
-        if (ev.name === "Refunded" && ev.pending.toBase58() === pending) return { status: ev.by === 2 ? "returned" : "cancelled", sig: s.signature };
-      }
+/** A transfer ended: status, notification and a line in its log, once. */
+export function recordEnd(pending: string, status: Exclude<FlightStatus, "in_air">, sig: string, text?: string): void {
+  if (flights.raw(pending)?.status !== "in_air") return; // the log subscription or another loop was faster
+  const home = flights.get(pending)?.fromLane ? "the sender's wallet" : "Airlock";
+  retry.clear(`release:${pending}`); retry.clear(`closed:${pending}`);
+  flights.clearPlan(pending);
+  flights.setStatus(pending, status, sig);
+  notifyStatus(pending, status, sig);
+  radio.push({
+    pending, ts: now(), kind: "tx", meta: { sig, action: status === "landed" ? "release" : status === "returned" ? "refund" : "cancel" },
+    text: text ?? (status === "landed" ? "Landed: funds delivered to the recipient." : status === "returned" ? `Returned to ${home} by the agent.` : `Cancelled by the sender — money back in ${home}.`),
+  });
+}
+
+/**
+ * How a transfer whose account is gone ended, read from the Released/Refunded event of its last transactions.
+ * null = no such event found (yet). Throws when the RPC does not answer.
+ */
+export async function resolveClosed(pending: string): Promise<{ status: Exclude<FlightStatus, "in_air">; sig: string } | null> {
+  const sigs = await conn.getSignaturesForAddress(new PublicKey(pending), { limit: SCAN }, "confirmed");
+  for (const s of sigs) {
+    if (s.err) continue;
+    for (const ev of eventsFromLogs(await txLogs(s.signature))) {
+      if (ev.name === "Released" && ev.pending.toBase58() === pending) return { status: "landed", sig: s.signature };
+      // by: 0 = owner, 1 = guard (Telegram cancel), 2 = agent
+      if (ev.name === "Refunded" && ev.pending.toBase58() === pending) return { status: ev.by === 2 ? "returned" : "cancelled", sig: s.signature };
     }
-  } catch { /* fall through */ }
-  const f = flights.get(pending);
-  return { status: f && now() >= f.releaseTs ? "landed" : "cancelled", sig: null };
+  }
+  return null;
+}
+
+/**
+ * The account of a transfer is gone. Its end is recorded only when an event on the chain proves it; a guess would
+ * tell people their money arrived when it did not. Otherwise it stays on the way and is looked up again later.
+ */
+export async function settleClosed(pending: string): Promise<"ended" | "unknown" | "no-answer"> {
+  let end;
+  try { end = await resolveClosed(pending); } catch (e) {
+    console.warn(`[listener] ${pending.slice(0, 6)}: could not read how it ended: ${(e as Error).message}`);
+    return "no-answer";
+  }
+  if (!end) {
+    if (retry.fail(`closed:${pending}`, "no event", 3600)) radio.push({ pending, ts: now(), kind: "thought", text: "The account of this transfer is closed; looking for the transaction that closed it." });
+    return "unknown";
+  }
+  recordEnd(pending, end.status, end.sig);
+  return "ended";
 }
 
 export async function handleLogs(logs: string[], signature: string) {
@@ -57,51 +104,56 @@ export async function handleLogs(logs: string[], signature: string) {
         if (flights.raw(pending)) flights.setRelease(pending, ev.newTs, signature);
         break;
       case "Refunded":
-        if (flights.raw(pending)?.status === "in_air") {
-          // by: 0 = owner, 1 = guard (Telegram cancel), 2 = agent
-          flights.setStatus(pending, ev.by === 2 ? "returned" : "cancelled", signature);
-          notifyStatus(pending, ev.by === 2 ? "returned" : "cancelled", signature);
-          radio.push({ pending, ts: now(), kind: "tx", text: ev.by === 2 ? "Returned to Airlock by the agent." : "Cancelled by the sender — money back in Airlock.", meta: { sig: signature } });
-        }
+        // by: 0 = owner, 1 = guard (Telegram cancel), 2 = agent
+        recordEnd(pending, ev.by === 2 ? "returned" : "cancelled", signature);
         break;
       case "Released":
-        if (flights.raw(pending)?.status === "in_air") {
-          flights.setStatus(pending, "landed", signature);
-          notifyStatus(pending, "landed", signature);
-          radio.push({ pending, ts: now(), kind: "tx", text: "Landed: funds delivered to the recipient.", meta: { sig: signature } });
-        }
+        recordEnd(pending, "landed", signature);
         break;
     }
   }
 }
 
-/** Full reconciliation with the chain. */
-export async function reconcile() {
-  const accs = await conn.getProgramAccounts(PROGRAM_ID, { commitment: "confirmed", filters: [{ dataSize: PENDING_SIZE }] });
+/**
+ * Full reconciliation with the chain. `reserve` = outgoing requests to leave for the rest of the invocation
+ * (Cloudflare); what does not fit is picked up next time.
+ */
+export async function reconcile(reserve = 0): Promise<void> {
+  const accs = await conn.getProgramAccounts(PROGRAM_ID, { commitment: "confirmed", filters: [PENDING_FILTER] });
   const live = new Set<string>();
-  let complete = true;
   for (const { pubkey, account } of accs) {
-    live.add(pubkey.toBase58());
     const pending = pubkey.toBase58();
+    live.add(pending);
     let acc;
     try { acc = decodePending(account.data); } catch { continue; }
     const row = flights.raw(pending);
     if (!row) {
-      if (remaining() < 15) { complete = false; continue; } // out of outgoing requests: pick it up next time
-      flights.upsert(pendingToFlight(pending, acc, await tokenMeta(acc.mint.toBase58())));
+      const vault = acc.vault.toBase58();
+      if (knownForeign(vault) || remaining() < reserve + 4) continue;
+      try {
+        if (await isForeignVault(vault)) continue;
+        flights.upsert(pendingToFlight(pending, acc, await tokenMeta(acc.mint.toBase58())));
+      } catch (e) { console.warn(`[listener] ${pending.slice(0, 6)}: ${(e as Error).message}`); continue; } // one unreadable transfer must not stop the others
+      nameFromLane(pending, acc);
       radio.push({ pending, ts: now(), kind: "thought", text: "Flight picked up by reconciliation." });
       enqueue(pending, "full");
-    } else if (row.release_ts !== acc.releaseTs) {
-      flights.setRelease(pending, acc.releaseTs);
+      continue;
     }
+    if (row.status !== "in_air") {
+      // we said it ended, but the money is still in its account; make sure with a second read before saying otherwise
+      if (now() - row.updated_at < RESTORE_AFTER_SECS || remaining() < reserve + 1) continue;
+      if (!(await fetchPending(pending).catch(() => null))) continue;
+      flights.setStatus(pending, "in_air");
+      forgetNotified(pending);
+      radio.push({ pending, ts: now(), kind: "thought", text: "This transfer is still on the way: the money has not left Airlock yet." });
+    }
+    retry.clear(`closed:${pending}`);
+    if (row.release_ts !== acc.releaseTs) flights.setRelease(pending, acc.releaseTs);
   }
-  if (!complete) return;
   for (const f of flights.inAir()) {
-    if (live.has(f.pending)) continue;
-    if (remaining() < 15) break;
-    const { status, sig } = await resolveClosed(f.pending);
-    flights.setStatus(f.pending, status, sig ?? undefined);
-    notifyStatus(f.pending, status, sig);
+    if (live.has(f.pending) || !retry.due(`closed:${f.pending}`)) continue;
+    if (remaining() < reserve + SCAN + 1) break;
+    if ((await settleClosed(f.pending)) === "no-answer") break;
   }
 }
 
@@ -116,7 +168,7 @@ export function startListener(): () => void {
   const tick = async () => {
     if (busy) return;
     busy = true;
-    try { await reconcile(); } catch (e) { console.warn("[listener] reconcile failed:", (e as Error).message); } finally { busy = false; }
+    try { await reconcile(); mark("chain", null); } catch (e) { mark("chain", (e as Error).message); console.warn("[listener] reconcile failed:", (e as Error).message); } finally { busy = false; }
   };
   void tick();
   const id = setInterval(tick, 30_000);

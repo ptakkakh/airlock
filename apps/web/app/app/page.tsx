@@ -88,7 +88,7 @@ function HangarInner() {
   const getTestUsdc = async () => {
     if (!publicKey) return;
     setFaucet("busy");
-    try { await api.faucet(publicKey.toBase58()); setFaucet("done"); haptic("success"); void h.refresh(); }
+    try { const got = await api.faucet(publicKey.toBase58()); setFaucet(got.usdc === false ? "failed" : "done"); haptic("success"); void h.refresh(); }
     catch (e) { setFaucet(explainError(e)); sound("error"); }
   };
 

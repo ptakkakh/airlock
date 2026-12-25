@@ -35,6 +35,13 @@ test("every decision has copy and at most one leading symbol; no airline words",
   }
 });
 
+test("missing data is said plainly instead of describing the recipient", () => {
+  const n = { ...base, decision: "max", hypothesis: "unknown", headline: "Full protection time · Not enough signal yet", dataComplete: false };
+  assert.equal(F.formatDecision(n, "pl", HTTP, NOW).text.split("\n")[2], "Nie udało się pobrać wszystkich danych o odbiorcy");
+  assert.equal(F.formatDecision(n, "en", HTTP, NOW).text.split("\n")[2], "Some of the recipient's data could not be loaded");
+  assert.equal(F.formatDecision({ ...n, hypothesis: "H4_fresh_quiet", dataComplete: true }, "pl", HTTP, NOW).text.split("\n")[2], "Nowy adres bez historii");
+});
+
 test("refund already done on-chain: no time left line; label shown", () => {
   const m = F.formatDecision({ ...base, decision: "refund", label: "Brat <x>" }, "pl", HTTP, NOW);
   assert.match(m.text, /^↩ <b>Wrócił do Ciebie<\/b>\n400 USDC → Brat &lt;x&gt; \(9fQa…kLmN\)/);
@@ -56,17 +63,17 @@ test("buttons: view always; cancel only for warn, and for bad while the refund i
   }
 });
 
-test("buttons: Web App for https, plain URL for public http, none for private hosts; cancel goes to ?cancel=1", () => {
+test("buttons: always plain links (never a Mini App), none for private hosts; cancel goes to ?cancel=1", () => {
   const [view, cancel] = F.decisionButtons({ pending: P, decision: "extend_max", tx: null }, "pl", HTTPS).inline_keyboard[0];
-  assert.deepEqual(view, { text: "Zobacz przelew", web_app: { url: `${HTTPS}/app/transfer/${P}` } });
-  assert.deepEqual(cancel, { text: "Cofnij przelew", web_app: { url: `${HTTPS}/app/transfer/${P}?cancel=1` } });
+  assert.deepEqual(view, { text: "Zobacz przelew", url: `${HTTPS}/app/transfer/${P}` });
+  assert.deepEqual(cancel, { text: "Cofnij przelew", url: `${HTTPS}/app/transfer/${P}?cancel=1` });
   const PUBLIC_HTTP = "http://airlock.example";
   const [v2] = F.decisionButtons({ pending: P, decision: "max", tx: "s" }, "pl", PUBLIC_HTTP + "/").inline_keyboard[0];
   assert.deepEqual(v2, { text: "Zobacz przelew", url: `${PUBLIC_HTTP}/app/transfer/${P}` });
   // Telegram answers 400 "Wrong HTTP URL" for localhost/LAN buttons, so the message goes out without them
   assert.deepEqual(F.decisionButtons({ pending: P, decision: "max", tx: "s" }, "pl", HTTP).inline_keyboard, []);
   assert.deepEqual(F.openAppKeyboard("en", "http://192.168.1.20:3000").inline_keyboard, []);
-  assert.deepEqual(F.openAppKeyboard("pl", HTTPS).inline_keyboard[0][0], { text: "Otwórz Airlock", web_app: { url: `${HTTPS}/app` } });
+  assert.deepEqual(F.openAppKeyboard("pl", HTTPS).inline_keyboard[0][0], { text: "Otwórz Airlock", url: `${HTTPS}/app` });
   assert.deepEqual(F.openAppKeyboard("en", PUBLIC_HTTP).inline_keyboard[0][0], { text: "Open Airlock", url: `${PUBLIC_HTTP}/app` });
 });
 
@@ -140,4 +147,15 @@ test("amounts carry the token they were sent in", () => {
   assert.equal(F.money(400, "en"), "400 USDC", "old notifications without a symbol were USDC");
   const n = { type: "landed", pending: "P", owner: "O", recipient: "9fQaZZZZZZZZkLmN", amount: 2.5, symbol: "JUP" };
   assert.match(F.formatStatus(n, "en", "https://x").text, /2\.5 JUP → 9fQa…kLmN/);
+});
+
+test("a payment to a protected address: noticed, and later back in the wallet, not in Airlock", () => {
+  const n = { type: "started", pending: "Pend111", owner: "Own111", recipient: "Reci1111111111pient", amount: 0.1, symbol: "SOL", label: "Ania <3", releaseTs: 1200 };
+  const m = F.formatNotify(n, "pl", "https://airlock.test", 0);
+  assert.match(m.text, /Mam Twój przelew/); assert.match(m.text, /0,1 SOL → Ania &lt;3/); assert.match(m.text, /20 min/);
+  assert.deepEqual(m.reply_markup.inline_keyboard[0].map((b) => b.url), ["https://airlock.test/app/transfer/Pend111", "https://airlock.test/app/transfer/Pend111?cancel=1"]);
+  for (const type of ["returned", "cancelled"]) {
+    assert.match(F.formatNotify({ ...n, type, fromLane: true }, "pl", "https://airlock.test").text, /w Twoim portfelu/);
+    assert.match(F.formatNotify({ ...n, type }, "pl", "https://airlock.test").text, /w Airlock/);
+  }
 });

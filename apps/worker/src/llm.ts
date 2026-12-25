@@ -9,10 +9,9 @@
 // The model never decides anything: it chooses data calls and writes one sentence; gates in code decide.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import bs58 from "bs58";
-import nacl from "tweetnacl";
 import "./env.js"; // loads .env before we read process.env
 import { db, now } from "./db.js";
+import { verifyOwner } from "./signed.js";
 
 export const OPENROUTER_URL = process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1";
 export const DEFAULT_MODEL = process.env.OPENROUTER_MODEL || "anthropic/claude-opus-5.5";
@@ -76,15 +75,9 @@ export type SaveBody = { owner?: string; model?: string; key?: string; ts?: numb
 /** Verify the wallet signature and store. Throws Error(message) with a user-readable reason. */
 export function saveSettings(b: SaveBody, nowTs = now()) {
   const owner = String(b.owner ?? ""), model = String(b.model ?? "").trim(), key = String(b.key ?? ""), ts = Number(b.ts);
-  let ownerBytes: Uint8Array;
-  try { ownerBytes = bs58.decode(owner); } catch { throw new Error("bad owner"); }
-  if (ownerBytes.length !== 32) throw new Error("bad owner");
-  if (!Number.isFinite(ts) || Math.abs(nowTs - ts) > 300) throw new Error("signature expired — try again");
+  verifyOwner({ owner, ts, signature: b.signature, message: settingsMessage({ owner, model, key, ts }) }, nowTs);
   if (model && (!MODEL_RE.test(model) || model.length > 120)) throw new Error("model must look like provider/model, e.g. anthropic/claude-opus-5.5");
   if (!(key === "keep" || key === "server" || /^own:[0-9a-f]{64}$/.test(key))) throw new Error("bad key field");
-  const sig = Buffer.from(String(b.signature ?? ""), "base64");
-  const msg = new TextEncoder().encode(settingsMessage({ owner, model, key, ts }));
-  if (sig.length !== 64 || !nacl.sign.detached.verify(msg, sig, ownerBytes)) throw new Error("signature does not match this wallet");
 
   const prev = getRow(owner);
   if (prev && ts <= prev.updated_at) throw new Error("an equal or newer change was already saved");

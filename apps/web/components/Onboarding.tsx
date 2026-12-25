@@ -26,13 +26,13 @@ const COPY = {
   en: [
     ["New wallet? Take a moment.", "When you send SOL or tokens to someone new, Airlock holds them on Solana while I check the recipient."],
     ["Changed your mind?", "You can cancel before delivery. Open the transfer, tap Cancel, and sign in your wallet."],
-    ["I check the wallet history.", "I use CoinGecko data to see who paid this address, how quickly funds moved out and how long it’s been active."],
+    ["I check the wallet history.", "I look at who paid this address, how quickly funds moved out and how long it’s been active."],
     ["You set the limits.", "Choose the shortest and longest wait. I can shorten the wait or return the funds to you. I can’t redirect them."],
   ],
   pl: [
     ["Nowy odbiorca? Daj sobie chwilę.", "Kiedy wysyłasz SOL lub tokeny na nowy adres, Airlock zatrzymuje środki na Solanie, a ja sprawdzam odbiorcę."],
     ["Zmiana zdania?", "Możesz cofnąć przelew do chwili doręczenia. Otwórz przelew, wybierz Cofnij i podpisz w portfelu."],
-    ["Sprawdzam historię portfela.", "W danych CoinGecko sprawdzam, kto płacił na ten adres, jak szybko środki wypływały i od kiedy portfel jest aktywny."],
+    ["Sprawdzam historię portfela.", "Sprawdzam, kto płacił na ten adres, jak szybko środki wypływały i od kiedy portfel jest aktywny."],
     ["Ty ustalasz limity.", "Wybierz najkrótszy i najdłuższy czas oczekiwania. Mogę skrócić ten czas lub zwrócić Ci środki. Nie mogę zmienić odbiorcy."],
   ],
 } as const satisfies Record<"en" | "pl", Story>;
@@ -193,10 +193,12 @@ function Setup({ activation, onActivation, address, onReplay }: ActivationProps 
   const { t, lang, duration } = useT();
   const actions = useAirlockActions();
   const { connection } = useConnection();
+  const { wallet, disconnect } = useWallet();
+  const walletName = wallet?.adapter.name === "Burner Wallet" ? t("burner") : wallet?.adapter.name;
   const pl = lang === "pl";
   const [day, careful, maxSafe] = pl ? ["Dzień", "Ostrożnie", "Najbezpieczniej"] : ["Day", "Careful", "Max safety"];
   const presets = IS_TEST
-    ? [{ floor: 60, max: 20 * 60, name: "Demo" }, { floor: 600, max: 6 * 3600, name: day }, { floor: 1800, max: 48 * 3600, name: careful }]
+    ? [{ floor: 60, max: 20 * 60, name: pl ? "Szybko" : "Quick" }, { floor: 600, max: 6 * 3600, name: day }, { floor: 1800, max: 48 * 3600, name: careful }]
     : [{ floor: 600, max: 6 * 3600, name: day }, { floor: 1800, max: 24 * 3600, name: careful }, { floor: 3600, max: 72 * 3600, name: maxSafe }];
   const axis = axisFor(presets);
   const [pick, setPick] = useState(0);
@@ -212,7 +214,11 @@ function Setup({ activation, onActivation, address, onReplay }: ActivationProps 
   };
   return (
     <div className="limits">
-      <p className="limits__eyebrow">{pl ? "Dla portfela" : "For wallet"} <span className="num">{short(address, 4)}</span></p>
+      <p className="limits__eyebrow">
+        {pl ? "Połączony:" : "Connected:"} {walletName} <span className="num">{short(address, 4)}</span>
+        {/* disconnecting leads back to the wallet list (Shell), so this is also the way to pick another one */}
+        <button className="limits__switch" disabled={busy} onClick={() => void disconnect()}>{pl ? "Zmień" : "Change"}</button>
+      </p>
       <h1 className="limits__title">{pl ? "Ile ma czekać przelew do nowej osoby?" : "How long should a transfer to someone new wait?"}</h1>
       <div className="presets" role="radiogroup" aria-label={pl ? "Czas ochrony" : "Protection time"}
         onKeyDown={e => {
@@ -249,8 +255,12 @@ function Setup({ activation, onActivation, address, onReplay }: ActivationProps 
             onActivation("signing"); setErr(null);
             try {
               // test network: a brand-new wallet has no SOL for fees, so the faucet tops it up (and adds test USDC) first
-              if (IS_TEST && address && (await connection.getBalance(new PublicKey(address), "confirmed")) < 5_000_000) {
-                await api.faucet(address);
+              const sol = IS_TEST && address ? await connection.getBalance(new PublicKey(address), "confirmed") : null;
+              if (address && sol !== null && sol < 5_000_000) {
+                // no faucet is no obstacle to a wallet that can pay by itself; to an empty one it is the reason to name
+                await api.faucet(address).catch((e: unknown) => {
+                  if (sol < 2_000_000) throw /^429/.test(String((e as Error)?.message)) ? new Error("too many requests") : new Error("insufficient SOL");
+                });
               }
               await actions.initVault(p.floor, p.max);
               onActivation("confirmed");

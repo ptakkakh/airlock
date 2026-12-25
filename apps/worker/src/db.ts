@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS agent_settings (
   owner TEXT PRIMARY KEY, model TEXT, api_key_enc TEXT, key_last4 TEXT, updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS lanes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE, owner TEXT, vault TEXT, recipient TEXT, kind INTEGER, label TEXT, created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS lanes_owner ON lanes(owner);
 CREATE TABLE IF NOT EXISTS runs (pending TEXT PRIMARY KEY, mode TEXT, t0 INTEGER, attempts INTEGER DEFAULT 0, radio_n INTEGER DEFAULT 0, created_at INTEGER);
 CREATE TABLE IF NOT EXISTS journal (run TEXT, seq INTEGER, key TEXT, status INTEGER, ct TEXT, body TEXT, err TEXT, t INTEGER, ms INTEGER, PRIMARY KEY (run, seq));
 `;
@@ -38,7 +42,7 @@ let driver: Db | null = null;
 export function initSchema(d: Db): Db {
   for (const stmt of SCHEMA.split(/;\s*\n/).map((x) => x.trim()).filter(Boolean)) d.exec(stmt);
   // Airlock started as USDC-only: rows from that time are USDC with 6 decimals.
-  for (const col of ["symbol TEXT DEFAULT 'USDC'", "decimals INTEGER DEFAULT 6"]) {
+  for (const col of ["symbol TEXT DEFAULT 'USDC'", "decimals INTEGER DEFAULT 6", "next_eval_ts INTEGER", "from_lane INTEGER DEFAULT 0"]) {
     try { d.exec(`ALTER TABLE flights ADD COLUMN ${col}`); } catch { /* already there */ }
   }
   return d;
@@ -63,7 +67,7 @@ type Row = Record<string, any>;
 export function rowToDto(r: Row): FlightDto {
   return {
     pending: r.pending, vault: r.vault, owner: r.owner, recipient: r.recipient, mint: r.mint, symbol: r.symbol ?? "USDC", decimals: r.decimals ?? 6, amount: r.amount, nonce: r.nonce,
-    createdTs: r.created_ts, floorTs: r.floor_ts, maxTs: r.max_ts, releaseTs: r.release_ts, isSelf: !!r.is_self, kind: r.kind,
+    createdTs: r.created_ts, floorTs: r.floor_ts, maxTs: r.max_ts, releaseTs: r.release_ts, isSelf: !!r.is_self, kind: r.kind, fromLane: !!r.from_lane,
     status: r.status, decision: r.decision, evidenceHash: r.evidence_hash, card: r.card ? (JSON.parse(r.card) as ExplanationCard) : null,
     label: r.label, lastTx: r.last_tx, updatedAt: r.updated_at,
   };
@@ -71,10 +75,10 @@ export function rowToDto(r: Row): FlightDto {
 
 export const flights = {
   upsert(f: Omit<FlightDto, "decision" | "evidenceHash" | "card" | "label" | "lastTx" | "updatedAt"> & { lastTx?: string | null }) {
-    db.prepare(`INSERT INTO flights (pending, vault, owner, recipient, mint, symbol, decimals, amount, nonce, created_ts, floor_ts, max_ts, release_ts, is_self, kind, status, last_tx, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    db.prepare(`INSERT INTO flights (pending, vault, owner, recipient, mint, symbol, decimals, amount, nonce, created_ts, floor_ts, max_ts, release_ts, is_self, kind, from_lane, status, last_tx, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(pending) DO UPDATE SET release_ts=excluded.release_ts, updated_at=excluded.updated_at`)
-      .run(f.pending, f.vault, f.owner, f.recipient, f.mint, f.symbol, f.decimals, f.amount, f.nonce, f.createdTs, f.floorTs, f.maxTs, f.releaseTs, f.isSelf ? 1 : 0, f.kind, f.status, f.lastTx ?? null, now());
+      .run(f.pending, f.vault, f.owner, f.recipient, f.mint, f.symbol, f.decimals, f.amount, f.nonce, f.createdTs, f.floorTs, f.maxTs, f.releaseTs, f.isSelf ? 1 : 0, f.kind, f.fromLane ? 1 : 0, f.status, f.lastTx ?? null, now());
   },
   get(pending: string): FlightDto | null {
     const r = db.prepare("SELECT * FROM flights WHERE pending = ?").get(pending) as Row | undefined;
@@ -92,6 +96,18 @@ export const flights = {
   setStatus(pending: string, status: FlightStatus, tx?: string) {
     db.prepare("UPDATE flights SET status = ?, last_tx = COALESCE(?, last_tx), updated_at = ? WHERE pending = ?").run(status, tx ?? null, now(), pending);
   },
+  /** Remember a transaction about a flight without touching its status. */
+  setTx(pending: string, tx: string) {
+    db.prepare("UPDATE flights SET last_tx = ?, updated_at = ? WHERE pending = ?").run(tx, now(), pending);
+  },
+  /** Plan one more evaluation; an earlier plan wins. */
+  planEval(pending: string, ts: number) {
+    db.prepare("UPDATE flights SET next_eval_ts = MIN(COALESCE(next_eval_ts, ?), ?) WHERE pending = ?").run(ts, ts, pending);
+  },
+  clearPlan(pending: string) { db.prepare("UPDATE flights SET next_eval_ts = NULL WHERE pending = ?").run(pending); },
+  plannedBy(ts: number): FlightDto[] {
+    return (db.prepare("SELECT * FROM flights WHERE status = 'in_air' AND next_eval_ts <= ? ORDER BY next_eval_ts ASC").all(ts) as Row[]).map(rowToDto);
+  },
   setRelease(pending: string, releaseTs: number, tx?: string) {
     db.prepare("UPDATE flights SET release_ts = ?, last_tx = COALESCE(?, last_tx), updated_at = ? WHERE pending = ?").run(releaseTs, tx ?? null, now(), pending);
   },
@@ -102,6 +118,20 @@ export const flights = {
   setLabel(pending: string, label: string | null, contact: string | null) {
     db.prepare("UPDATE flights SET label = COALESCE(?, label), contact = COALESCE(?, contact), updated_at = ? WHERE pending = ?").run(label, contact, now(), pending);
   },
+};
+
+export interface LaneRow { id: number; address: string; owner: string; vault: string; recipient: string; kind: 0 | 1; label: string | null; createdAt: number }
+const toLane = (r: Row): LaneRow => ({ id: Number(r.id), address: r.address, owner: r.owner, vault: r.vault, recipient: r.recipient, kind: r.kind === 1 ? 1 : 0, label: r.label, createdAt: r.created_at });
+/** Protected addresses we watch (see lanes.ts). */
+export const lanes = {
+  put(l: Omit<LaneRow, "id" | "createdAt">) {
+    db.prepare("INSERT INTO lanes (address, owner, vault, recipient, kind, label, created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(address) DO UPDATE SET label = excluded.label").run(l.address, l.owner, l.vault, l.recipient, l.kind, l.label, now());
+  },
+  get(address: string): LaneRow | null { const r = db.prepare("SELECT * FROM lanes WHERE address = ?").get(address) as Row | undefined; return r ? toLane(r) : null; },
+  byOwner: (owner: string): LaneRow[] => (db.prepare("SELECT * FROM lanes WHERE owner = ? ORDER BY id DESC").all(owner) as Row[]).map(toLane),
+  page: (after: number, limit: number): LaneRow[] => (db.prepare("SELECT * FROM lanes WHERE id > ? ORDER BY id ASC LIMIT ?").all(after, limit) as Row[]).map(toLane),
+  count: () => Number((db.prepare("SELECT COUNT(*) AS n FROM lanes").get() as Row).n),
+  labelFor: (vault: string, recipient: string, kind: number): string | null => (db.prepare("SELECT label FROM lanes WHERE vault = ? AND recipient = ? AND kind = ?").get(vault, recipient, kind) as Row | undefined)?.label ?? null,
 };
 
 type Listener = (l: RadioLine) => void;
@@ -193,6 +223,26 @@ export const telegram = {
 export const kv = {
   get: (k: string) => ((db.prepare("SELECT v FROM kv WHERE k = ?").get(k) as Row | undefined)?.v as string | undefined) ?? null,
   set: (k: string, v: string) => db.prepare("INSERT OR REPLACE INTO kv (k, v) VALUES (?,?)").run(k, v),
+  del: (k: string) => { db.prepare("DELETE FROM kv WHERE k = ?").run(k); },
+};
+
+/**
+ * Work that keeps failing is tried less and less often (next tick, 2 min, 4 min, ... up to `maxSecs`), so that
+ * a few hopeless transfers cannot use up every tick. Kept in the database: a hosted worker restarts often.
+ */
+export const retry = {
+  read(key: string): { n: number; at: number; why: string } | null {
+    try { return JSON.parse(kv.get(`retry:${key}`) ?? "null"); } catch { return null; }
+  },
+  tries(key: string): number { return this.read(key)?.n ?? 0; },
+  due(key: string, t = now()): boolean { return t >= (this.read(key)?.at ?? 0); },
+  /** Returns true when the reason is new (worth telling the user once). */
+  fail(key: string, why: string, maxSecs: number, t = now()): boolean {
+    const prev = this.read(key), n = (prev?.n ?? 0) + 1;
+    kv.set(`retry:${key}`, JSON.stringify({ n, at: t + (n === 1 ? 0 : Math.min(maxSecs, 60 * 2 ** Math.min(n - 1, 10))), why }));
+    return prev?.why !== why;
+  },
+  clear(key: string) { if (kv.get(`retry:${key}`) !== null) kv.del(`retry:${key}`); },
 };
 
 export const now = () => Math.floor(Date.now() / 1000);

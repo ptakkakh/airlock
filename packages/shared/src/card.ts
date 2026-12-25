@@ -20,10 +20,10 @@ export function buildCard(g: GateResult, calls: CallLog[], label?: string | null
   const ms = g.metrics;
   const v = (id: string) => metric(ms, id)?.value;
   const details: Record<string, string> = {
-    S2: `CoinGecko ${v("cg_age_days") ?? "n/a"} d · RPC ≥ ${v("rpc_age_floor_days") ?? "n/a"} d`,
+    S2: `history ${v("cg_age_days") ?? "n/a"} d · RPC ≥ ${v("rpc_age_floor_days") ?? "n/a"} d`,
     S3: `${v("returning_payers")} returning payers · ${v("active_days")} active days · balance $${v("balance_usd") ?? "n/a"}`,
     S4: `${v("new_senders_7d")} first-time senders in 7 d · median sweep ${fmtMins(v("sweep_median_secs_7d") as number | null)}`,
-    "R1.2": `CoinGecko ${v("cg_age_days") ?? "n/a"} d · RPC ≥ ${v("rpc_age_floor_days") ?? "n/a"} d`,
+    "R1.2": `history ${v("cg_age_days") ?? "n/a"} d · RPC ≥ ${v("rpc_age_floor_days") ?? "n/a"} d`,
     "R1.3": `${v("distinct_owners_24h")} payers, ${v("first_time_owners_24h")} first-time`,
     "R1.4": `median ${fmtMins(v("sweep_median_secs_24h") as number | null)}`,
     "R1.5": `$${v("balance_usd") ?? "n/a"}`,
@@ -45,14 +45,14 @@ export function buildCard(g: GateResult, calls: CallLog[], label?: string | null
       : g.decision === "max" ? "No evidence to shorten. If you didn't expect this recipient, call them by voice."
       : "Ordinary history. Landing early.";
 
-  const endpoints = [...new Set(calls.filter((c) => c.source === "coingecko").map((c) => c.tool))];
+  const endpoints = [...new Set(calls.filter((c) => c.source !== "rpc").map((c) => c.tool))];
+  const count = (s: CallLog["source"]) => calls.filter((c) => c.source === s).length;
   return {
     headline: `${DECISION_COPY[g.decision].en} · ${HYPOTHESIS_COPY[g.hypothesis].en}${label ? ` · “${label}”` : ""} · ${rule}`,
     lines,
     advice,
     sources: {
-      coingeckoCalls: calls.filter((c) => c.source === "coingecko").length,
-      rpcCalls: calls.filter((c) => c.source === "rpc").length,
+      coingeckoCalls: count("coingecko"), heliusCalls: count("helius"), rpcCalls: count("rpc"),
       endpoints,
     },
   };

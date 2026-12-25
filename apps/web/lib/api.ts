@@ -1,4 +1,4 @@
-import type { Evidence, FlightDto, RadioLine, TokenInfo } from "@airlock/shared";
+import type { Decision, Evidence, ExplanationCard, FlightDto, RadioLine, TokenInfo } from "@airlock/shared";
 import { WORKER_URL } from "./config";
 
 async function get<T>(path: string): Promise<T> {
@@ -25,6 +25,10 @@ export interface RadarSummary {
   rows: { recipient: string; decision: string; hypothesis: string }[];
 }
 
+
+/** `complete`: false = some data could not be read, so the answer says nothing about the recipient */
+export interface RecipientCheck { decision: Decision; complete: boolean; card: ExplanationCard }
+
 export interface AgentSettings {
   owner: string;
   /** model id on OpenRouter, e.g. "anthropic/claude-opus-4.5"; null = server default */
@@ -46,15 +50,19 @@ export const api = {
   radio: (pending: string) => get<RadioLine[]>(`/flights/${pending}/radio`),
   evidence: (hash: string) => get<Evidence>(`/evidence/${hash}.json`),
   recheck: (pending: string) => post<{ ok: boolean }>(`/flights/${pending}/recheck`, {}),
-  label: (pending: string, label: string, owner: string, contact?: string) => post<{ ok: boolean }>(`/flights/${pending}/label`, { label, owner, contact }),
+  /** signed over transferDetailsMessage (@airlock/shared) */
+  label: ({ pending, ...body }: { pending: string; owner: string; label: string; contact: string; ts: number; signature: string }) => post<{ ok: boolean }>(`/flights/${pending}/label`, body),
   announce: (pending: string, sig: string) => post<{ ok: boolean }>(`/flights/announce`, { pending, sig }),
   radar: () => get<RadarSummary>(`/radar`),
   tokens: (mints: string[]) => get<(TokenInfo & { priceUsd: number | null })[]>(`/tokens?mints=${mints.join(",")}`),
-  telegramLink: (owner: string) => post<{ code: string; url: string | null }>(`/telegram/link`, { owner }),
+  /** what the agent knows about an address before anything is signed */
+  check: (o: { recipient: string; kind: 0 | 1; contact: string }) => get<RecipientCheck>(`/check?${new URLSearchParams({ recipient: o.recipient, kind: String(o.kind), ...(o.contact ? { contact: o.contact } : {}) })}`),
+  /** signed over telegramLinkMessage (@airlock/shared) */
+  telegramLink: (body: { owner: string; ts: number; signature: string }) => post<{ code: string; url: string | null }>(`/telegram/link`, body),
   agentSettings: (owner: string) => get<AgentSettings>(`/agent-settings?owner=${owner}`),
   saveAgentSettings: (body: { owner: string; model: string; apiKey?: string; key: string; ts: number; signature: string }) =>
     post<AgentSettings>(`/agent-settings`, body),
-  faucet: (owner: string) => post<{ ok: boolean; sig?: string }>(`/dev/faucet`, { owner }),
+  faucet: (owner: string) => post<{ ok: boolean; sig?: string; usdc?: boolean }>(`/dev/faucet`, { owner }),
   radioStream: (pending: string, onLine: (l: RadioLine) => void) => {
     if (!WORKER_URL) return () => {};
     const es = new EventSource(`${WORKER_URL}/flights/${pending}/radio/stream`);

@@ -13,11 +13,13 @@ import { Skeleton } from "@/components/Skeleton";
 import { Del, Plane, Tower } from "@/components/icons";
 import { explainError, spendable, useAirlockActions, useHangar, MIN_SOL_SEND } from "@/lib/chain";
 import { AssetTabs, useAssetChoice } from "@/components/AssetPicker";
-import { isNativeMint } from "@airlock/shared";
+import { RecipientCheckCard, useRecipientCheck } from "@/components/RecipientCheck";
+import { cleanLabel, isNativeMint, transferDetailsMessage } from "@airlock/shared";
 import { useT, type Key } from "@/lib/i18n";
 import { isStable, short } from "@/lib/format";
 import { chainNow } from "@/lib/clock";
 import { api } from "@/lib/api";
+import { signText } from "@/lib/sign";
 import { haptic, useMainButton } from "@/lib/telegram";
 
 export default function SendPage() {
@@ -49,7 +51,7 @@ function isAddress(s: string) {
 
 function Flow({ home, mint }: { home: boolean; mint: string | null }) {
   const { t, duration, usd, token, decimal } = useT();
-  const { publicKey } = useWallet();
+  const { publicKey, signMessage } = useWallet();
   const h = useHangar();
   const ok = useVaultOrHome(h.loading, !!h.vault);
   const actions = useAirlockActions();
@@ -74,6 +76,9 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
   const val = Number(amount);
   const recipient = home ? publicKey?.toBase58() ?? "" : to.trim();
   const validTo = useMemo(() => isAddress(recipient), [recipient]);
+  const known = !home && kind === 0 ? contact.trim() : "";
+  const contactErr: Key | null = !known ? null : !isAddress(known) ? "contactInvalid" : known === recipient ? "contactSame" : null;
+  const check = useRecipientCheck({ recipient, kind, contact: known, ready: !home && step >= 1 && validTo && !contactErr });
   // A send can spend the wallet plus anything that came back to Airlock; moving home only what is in Airlock.
   const inVault = asset?.vault ?? 0;
   const available = !asset ? 0 : home ? inVault : spendable(asset) + inVault;
@@ -95,6 +100,21 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
     });
   };
 
+  // The name and the known address go to the agent, signed: the wallet's address is public, so it proves nothing.
+  const [details, setDetails] = useState<null | "signing" | "failed" | "noSign">(null);
+  const saveDetails = useCallback(async (pending: string, announced?: Promise<unknown>) => {
+    if (!publicKey) return;
+    if (!signMessage) { setDetails("noSign"); return; }
+    setDetails("signing");
+    try {
+      const d = { owner: publicKey.toBase58(), pending, label: cleanLabel(label), contact: known, ts: Math.floor(Date.now() / 1000) };
+      const signature = await signText(signMessage, transferDetailsMessage(d));
+      await announced; // the agent must know the transfer before it can take details about it
+      await api.label({ ...d, signature });
+      setDetails(null);
+    } catch { setDetails("failed"); }
+  }, [publicKey, signMessage, label, known]);
+
   const submit = useCallback(async () => {
     setBusy(true); setErr(null);
     try {
@@ -103,10 +123,10 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
       haptic("success"); sound("success");
       setDone({ ...r, at: Math.floor(chainNow()) });
       commitStep(3);
-      api.announce(r.pending, r.sig).catch(() => {});
-      if ((label || contact) && publicKey) api.label(r.pending, label, publicKey.toBase58(), contact || undefined).catch(() => {});
+      const announced = api.announce(r.pending, r.sig).catch(() => {});
+      if (!home && (cleanLabel(label) || known)) void saveDetails(r.pending, announced);
     } catch (e) { setErr(explainError(e)); haptic("error"); sound("error"); } finally { setBusy(false); }
-  }, [actions, recipient, amount, asset, home, kind, label, contact, publicKey]);
+  }, [actions, recipient, amount, asset, home, kind, label, known, saveDetails]);
 
   const next = useCallback(() => {
     if (step === 0) setStep(home ? 2 : 1);
@@ -117,7 +137,7 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
   useMainButton({
     text: step === 2 ? t("signTakeoff") : step === 3 ? t("viewFlight") : t("next"),
     onClick: next,
-    disabled: step === 0 ? !amountOk : step === 1 ? !validTo : false,
+    disabled: step === 0 ? !amountOk : step === 1 ? !validTo || !!contactErr : false,
     busy,
     visible: !!h.vault,
   });
@@ -145,6 +165,12 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
             />
           )}
           <p className="muted sent__note">{t("sentNote")}</p>
+          <Reveal>{details && (
+            <div className="note row between" role="status" style={{ marginTop: 12, gap: 12 }}>
+              <span>{t(details === "signing" ? "detailsSign" : details === "failed" ? "detailsFailed" : "noSign")}</span>
+              {details === "failed" && <button className="btn btn--soft btn--sm" onClick={() => void saveDetails(done.pending)}>{t("detailsRetry")}</button>}
+            </div>
+          )}</Reveal>
         </section>
         <Link transitionTypes={["forward"]} href={`/app/transfer/${done.pending}`} className="btn btn--primary btn--lg tg-hide" style={{ width: "100%" }}>{t("viewFlight")}</Link>
       </div>
@@ -202,10 +228,11 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
           <Reveal>{kind === 0 && (
             <div className="field">
               <label htmlFor="contact">{t("contactLabel")}</label>
-              <input id="contact" className="input mono" placeholder={t("contactPh")} value={contact} onChange={(e) => setContact(e.target.value)} spellCheck={false} />
+              <input id="contact" className="input mono" placeholder={t("contactPh")} value={contact} onChange={(e) => setContact(e.target.value)} autoComplete="off" spellCheck={false} aria-invalid={!!contactErr} aria-describedby={contactErr ? "contact-err" : undefined} />
+              {contactErr && <div id="contact-err" className="note note--bad" role="alert">{t(contactErr)}</div>}
             </div>
           )}</Reveal>
-          <button className="btn btn--primary btn--lg btn--block tg-hide" disabled={!validTo} onClick={() => setStep(2)}>{t("next")}</button>
+          <button className="btn btn--primary btn--lg btn--block tg-hide" disabled={!validTo || !!contactErr} onClick={() => setStep(2)}>{t("next")}</button>
           <button className="btn btn--ghost btn--block" onClick={() => setStep(0)}>{t("back")}</button>
         </div>
       )}
@@ -223,6 +250,7 @@ function Flow({ home, mint }: { home: boolean; mint: string | null }) {
               <div><dt>{t("windowRange")}</dt><dd className="num">{home ? duration(h.vault.maxSecs) : `${duration(h.vault.floorSecs)} – ${duration(h.vault.maxSecs)}`}</dd></div>
             </dl>
           </div>
+          {!home && <RecipientCheckCard state={check} />}
           <div className="trust">
             <Tower size={20} />
             <span>{home ? t("fullWindowNote") : <>{t("tower")}: {duration(h.vault.maxSecs)}, {t("earlyIfHonest")}. {fromWallet > 0 ? t("fromWalletNote") + " " : ""}{t("trust")}</>}</span>

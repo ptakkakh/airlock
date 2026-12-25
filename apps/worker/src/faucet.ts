@@ -70,7 +70,8 @@ export async function ensureTestMint(): Promise<void> {
   }
 }
 
-export async function faucet(owner: PublicKey, usdc = 100): Promise<{ ok: boolean; sig?: string; sol?: boolean }> {
+/** `usdc: false` = the wallet got SOL for fees, but test USDC could not be minted here. */
+export async function faucet(owner: PublicKey, usdc = 100): Promise<{ ok: boolean; sig?: string; sol?: boolean; usdc?: boolean }> {
   if (!IS_TEST) throw new Error("faucet is only available on test clusters");
   if (!CRANK) throw new Error("no CRANK keypair (keys/crank.json) — faucet unavailable");
   // the crank pays fees and rent; top it up on localnet
@@ -84,13 +85,21 @@ export async function faucet(owner: PublicKey, usdc = 100): Promise<{ ok: boolea
     gas.push(SystemProgram.transfer({ fromPubkey: CRANK.publicKey, toPubkey: owner, lamports: GAS_LAMPORTS }));
     sol = true;
   }
-  await ensureTestMint();
+  // test USDC is an extra: without SOL a new wallet cannot even create its account, so the SOL goes out regardless
+  let mint = true;
+  try { await ensureTestMint(); } catch (e) {
+    if (!gas.length) throw e;
+    mint = false;
+    console.error(`[faucet] ${owner.toBase58()} gets SOL only: ${String((e as Error).message ?? e).slice(0, 200)}`);
+  }
   const sig = await sendTx([
     ...gas,
-    ixCreateAtaIdempotent(CRANK.publicKey, owner, USDC_MINT),
-    ixMintTo(USDC_MINT, ata(owner, USDC_MINT), CRANK.publicKey, BigInt(Math.round(usdc * 1e6))),
+    ...(mint ? [
+      ixCreateAtaIdempotent(CRANK.publicKey, owner, USDC_MINT),
+      ixMintTo(USDC_MINT, ata(owner, USDC_MINT), CRANK.publicKey, BigInt(Math.round(usdc * 1e6))),
+    ] : []),
   ], [CRANK]);
   // only once the SOL has actually landed: a failed send (e.g. the crank ran dry) must not lock the wallet out
   if (gas.length) gasGiven.add(owner.toBase58());
-  return { ok: true, sig, sol };
+  return { ok: true, sig, sol, usdc: mint };
 }

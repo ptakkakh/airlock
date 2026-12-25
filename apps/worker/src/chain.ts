@@ -2,7 +2,8 @@
 
 import { Connection, PublicKey, Transaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { AIRLOCK_ERRORS, decodePending, decodeVault, fromUnits, isPendingAccount, toHex, type FlightDto, type PendingAccount, type TokenInfo } from "@airlock/shared";
-import { PROGRAM_ID, RPC_URL, RPC_WS_URL } from "./env.js";
+import { AGENT, PROGRAM_ID, RPC_URL, RPC_WS_URL } from "./env.js";
+import { kv } from "./db.js";
 import { pause } from "./runtime.js";
 
 // the fetch indirection lets the runtime count / journal every request (see runtime.ts)
@@ -12,7 +13,7 @@ export function pendingToFlight(pending: string, p: PendingAccount, token: Token
   return {
     pending, vault: p.vault.toBase58(), owner: p.owner.toBase58(), recipient: p.recipientOwner.toBase58(), mint: p.mint.toBase58(),
     symbol: token.symbol, decimals: token.decimals, amount: fromUnits(p.amount, token.decimals), nonce: Number(p.nonce), createdTs: p.createdTs, floorTs: p.floorTs, maxTs: p.maxTs,
-    releaseTs: p.releaseTs, isSelf: p.isSelf, kind: p.kind, status: "in_air",
+    releaseTs: p.releaseTs, isSelf: p.isSelf, kind: p.kind, fromLane: p.fromLane, status: "in_air",
   };
 }
 
@@ -24,10 +25,45 @@ export async function fetchPending(pending: string): Promise<PendingAccount | nu
   return decodePending(info.data);
 }
 
+/**
+ * Log lines of a transaction. Asked for directly, because web3.js refuses transaction versions it does not know:
+ * one such transaction next to a transfer would then keep us from ever reading how the transfer ended.
+ */
+export async function txLogs(signature: string): Promise<string[]> {
+  const r = await globalThis.fetch(RPC_URL, {
+    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ jsonrpc: "2.0", id: "1", method: "getTransaction", params: [signature, { encoding: "json", commitment: "confirmed", maxSupportedTransactionVersion: 1 }] }),
+  });
+  const j = (await r.json()) as { result?: { meta?: { logMessages?: string[] | null } | null } | null; error?: { message?: string } };
+  if (j.error) throw new Error(`getTransaction: ${j.error.message ?? "error"}`);
+  return j.result?.meta?.logMessages ?? [];
+}
+
 export async function fetchVaultAgent(vault: string): Promise<string | null> {
   const info = await conn.getAccountInfo(new PublicKey(vault), "confirmed");
   if (!info) return null;
   try { return decodeVault(info.data).agent.toBase58(); } catch { return null; }
+}
+
+const NO_AGENT = PublicKey.default.toBase58();
+const vaultKey = (vault: string) => `vault:${AGENT?.publicKey.toBase58()}:${vault}`;
+/** What we already know, without asking the chain. */
+export const knownForeign = (vault: string) => !!AGENT && kv.get(vaultKey(vault)) === "foreign";
+
+/**
+ * True when the vault names somebody else's agent: we neither check its transfers nor pay for delivering them.
+ * A vault whose owner removed the agent stays ours, its transfers still have to arrive. On-chain an agent can be
+ * removed but never replaced, so the answer is final and kept. Throws when the chain does not answer.
+ */
+export async function isForeignVault(vault: string): Promise<boolean> {
+  if (!AGENT) return false;
+  const known = kv.get(vaultKey(vault));
+  if (known) return known === "foreign";
+  const agent = await fetchVaultAgent(vault);
+  if (!agent) throw new Error(`vault ${vault.slice(0, 8)}… is not readable yet`);
+  const foreign = agent !== NO_AGENT && agent !== AGENT.publicKey.toBase58();
+  kv.set(vaultKey(vault), foreign ? "foreign" : "ours");
+  return foreign;
 }
 
 /** Current cluster time (validator clock can drift from wall clock on localnet). */
@@ -51,6 +87,9 @@ export function explainTxError(e: unknown): string {
   return one.length > 240 ? one.slice(0, 240) + "…" : one;
 }
 
+/** The program or the runtime refused the transaction (as opposed to: the RPC did not answer). */
+export const isRejected = (e: unknown) => /simulation failed|custom program error|"Custom"|InstructionError/i.test(String((e as any)?.message ?? e));
+
 /**
  * Wait until a signature is confirmed by polling (no websocket: works on every runtime, and every poll is a
  * plain request that the runtime can count). Throws when the transaction failed or never showed up.
@@ -66,14 +105,14 @@ export async function confirmSig(sig: string, maxPolls = 25): Promise<void> {
   throw new Error(`Transaction ${sig.slice(0, 8)}… was not confirmed in time`);
 }
 
-export async function sendTx(ixs: TransactionInstruction[], signers: Keypair[]): Promise<string> {
+export async function sendTx(ixs: TransactionInstruction[], signers: Keypair[], maxPolls?: number): Promise<string> {
   const tx = new Transaction().add(...ixs);
   const { blockhash } = await conn.getLatestBlockhash("confirmed");
   tx.recentBlockhash = blockhash;
   tx.feePayer = signers[0]!.publicKey;
   tx.sign(...signers);
   const sig = await conn.sendRawTransaction(tx.serialize(), { preflightCommitment: "confirmed" });
-  await confirmSig(sig);
+  await confirmSig(sig, maxPolls);
   return sig;
 }
 

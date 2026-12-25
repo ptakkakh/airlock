@@ -6,7 +6,8 @@ import { DECISION_COPY, HYPOTHESIS_COPY, STATUS_COPY, VOCAB, type Lang } from "@
 import type { Decision, Hypothesis } from "@airlock/shared";
 
 export type { Lang };
-export type Button = { text: string; url: string } | { text: string; web_app: { url: string } };
+/** Always a plain link. A web_app button would make this a Mini App, and Telegram lets Mini Apps use only TON wallets. */
+export type Button = { text: string; url: string };
 export type Keyboard = { inline_keyboard: Button[][] };
 export interface Message { text: string; reply_markup?: Keyboard }
 
@@ -17,14 +18,24 @@ export interface DecisionNotify {
   pending: string; owner: string; recipient: string; amount: number; symbol?: string;
   decision: Decision; hypothesis?: Hypothesis | null; headline?: string | null; advice?: string | null;
   evidenceHash?: string | null; tx?: string | null; releaseTs?: number | null; label?: string | null;
+  /** false = some of the recipient's data could not be loaded, so nothing may be concluded from what is missing */
+  dataComplete?: boolean;
   chats?: ChatRef[];
 }
 export interface StatusNotify {
   type: "landed" | "returned" | "cancelled";
   pending: string; owner: string; recipient: string; amount: number; symbol?: string; tx?: string | null; label?: string | null;
+  /** paid through a protected address: the money came back to the wallet, not into Airlock */
+  fromLane?: boolean;
   chats?: ChatRef[];
 }
-export type Notify = DecisionNotify | StatusNotify;
+/** A payment to a protected address was noticed. The sender paid from another app, so this is the first they hear from us. */
+export interface StartedNotify {
+  type: "started";
+  pending: string; owner: string; recipient: string; amount: number; symbol?: string; releaseTs?: number | null; label?: string | null;
+  chats?: ChatRef[];
+}
+export type Notify = DecisionNotify | StatusNotify | StartedNotify;
 
 export interface FlightLite { pending: string; recipient: string; amount: number; symbol?: string; releaseTs: number; createdTs?: number; status: string; label?: string | null }
 
@@ -70,7 +81,6 @@ export function checkSecret(given: string | string[] | null | undefined, expecte
 
 // ------------------------------------------------------------------ buttons
 
-/** Telegram only accepts https Web App URLs; anything else becomes a plain link button. */
 /** Telegram rejects buttons that point at a private address (localhost, LAN): those can't be opened from a phone. */
 export function isPublicUrl(url: string): boolean {
   try {
@@ -83,20 +93,17 @@ export function isPublicUrl(url: string): boolean {
 
 /** Drop buttons Telegram would refuse, so a local setup still delivers the message itself. */
 export function keyboard(rows: Button[][]): Keyboard {
-  const ok = (b: Button) => isPublicUrl("url" in b ? b.url : b.web_app.url);
-  return { inline_keyboard: rows.map((r) => r.filter(ok)).filter((r) => r.length > 0) };
+  return { inline_keyboard: rows.map((r) => r.filter((b) => isPublicUrl(b.url))).filter((r) => r.length > 0) };
 }
 
-export function linkButton(text: string, url: string): Button {
-  return url.startsWith("https://") ? { text, web_app: { url } } : { text, url };
-}
+export const linkButton = (text: string, url: string): Button => ({ text, url });
 
 export const flightUrl = (webAppUrl: string, pending: string, cancel = false) =>
   `${webAppUrl.replace(/\/+$/, "")}/app/transfer/${pending}${cancel ? "?cancel=1" : ""}`;
 
 const T = {
-  pl: { view: "Zobacz przelew", cancel: "Cofnij przelew", left: "do cofnięcia jeszcze", noFlights: "Nic nie jest teraz w drodze." },
-  en: { view: "View transfer", cancel: "Cancel transfer", left: "reversible for", noFlights: "Nothing is on the way right now." },
+  pl: { view: "Zobacz przelew", cancel: "Cofnij przelew", left: "do cofnięcia jeszcze", noData: "Nie udało się pobrać wszystkich danych o odbiorcy", noFlights: "Nic nie jest teraz w drodze.", started: "Mam Twój przelew, sprawdzam odbiorcę", wallet: "Z powrotem w Twoim portfelu" },
+  en: { view: "View transfer", cancel: "Cancel transfer", left: "reversible for", noData: "Some of the recipient's data could not be loaded", noFlights: "Nothing is on the way right now.", started: "Got your payment, checking the recipient", wallet: "Back in your wallet" },
 } as const;
 
 /**
@@ -121,7 +128,7 @@ export function formatDecision(n: DecisionNotify, lang: Lang, webAppUrl: string,
   const c = DECISION_COPY[n.decision];
   const lines = [`${SYMBOL[c?.tone ?? "sky"]} <b>${escapeHtml(c ? c[lang] : n.decision)}</b>`, `${money(n.amount, lang, n.symbol)} → ${who(n.recipient, n.label)}`];
   // the card headline is English; Polish chats get the hypothesis in Polish instead
-  const reason = lang === "pl" && n.hypothesis && HYPOTHESIS_COPY[n.hypothesis] ? HYPOTHESIS_COPY[n.hypothesis].pl : n.headline;
+  const reason = n.dataComplete === false ? T[lang].noData : lang === "pl" && n.hypothesis && HYPOTHESIS_COPY[n.hypothesis] ? HYPOTHESIS_COPY[n.hypothesis].pl : n.headline;
   if (reason) lines.push(escapeHtml(reason));
   const stillInAir = n.decision !== "refund" || !n.tx;
   if (stillInAir && n.releaseTs) lines.push(`${T[lang].left}: ${timeLeft(n.releaseTs - nowTs, lang)}`);
@@ -130,15 +137,22 @@ export function formatDecision(n: DecisionNotify, lang: Lang, webAppUrl: string,
 
 export function formatStatus(n: StatusNotify, lang: Lang, webAppUrl: string): Message {
   const head = n.type === "landed" ? `✓ <b>${VOCAB[lang].landed}</b>` : n.type === "returned" ? `↩ <b>${VOCAB[lang].returned}</b>` : `↩ <b>${STATUS_COPY.cancelled[lang]}</b>`;
-  const sub = n.type === "landed" ? VOCAB[lang].landedSub : n.type === "returned" ? VOCAB[lang].returnedSub : VOCAB[lang].returnedSub;
+  const sub = n.type === "landed" ? VOCAB[lang].landedSub : n.fromLane ? T[lang].wallet : VOCAB[lang].returnedSub;
   return {
     text: [head, `${money(n.amount, lang, n.symbol)} → ${who(n.recipient, n.label)}`, sub].join("\n"),
     reply_markup: keyboard([[linkButton(T[lang].view, flightUrl(webAppUrl, n.pending))]]),
   };
 }
 
+export function formatStarted(n: StartedNotify, lang: Lang, webAppUrl: string, nowTs = Math.floor(Date.now() / 1000)): Message {
+  const lines = [`${SYMBOL.sky} <b>${T[lang].started}</b>`, `${money(n.amount, lang, n.symbol)} → ${who(n.recipient, n.label)}`];
+  if (n.releaseTs) lines.push(`${T[lang].left}: ${timeLeft(n.releaseTs - nowTs, lang)}`);
+  return { text: lines.join("\n"), reply_markup: keyboard([[linkButton(T[lang].view, flightUrl(webAppUrl, n.pending)), linkButton(T[lang].cancel, flightUrl(webAppUrl, n.pending, true))]]) };
+}
+
 export function formatNotify(n: Notify, lang: Lang, webAppUrl: string, nowTs?: number): Message | null {
   if (n.type === "decision") return DECISION_COPY[n.decision] ? formatDecision(n, lang, webAppUrl, nowTs) : null;
+  if (n.type === "started") return formatStarted(n, lang, webAppUrl, nowTs);
   if (n.type === "landed" || n.type === "returned" || n.type === "cancelled") return formatStatus(n, lang, webAppUrl);
   return null;
 }
@@ -156,7 +170,7 @@ export function formatFlights(list: FlightLite[], lang: Lang, nowTs = Math.floor
 
 export const TEXT = {
   pl: {
-    welcome: "Airlock chroni przelewy do obcych osób (SOL, USDC i inne tokeny): przez chwilę da się je cofnąć, a agent sprawdza odbiorcę na danych CoinGecko.\n\nŻeby dostawać tu powiadomienia, połącz Telegram w Airlock → Ustawienia.",
+    welcome: "Airlock chroni przelewy do obcych osób (SOL, USDC i inne tokeny): przez chwilę da się je cofnąć, a agent sprawdza historię portfela odbiorcy.\n\nŻeby dostawać tu powiadomienia, połącz Telegram w Airlock → Ustawienia.",
     linked: (o: string) => `Połączono z portfelem <code>${short(o)}</code>. Napiszę, gdy agent oceni przelew, gdy dotrze albo wróci do Ciebie.`,
     claimErr: { unknown: "Ten kod nie działa. Wygeneruj nowy w Airlock → Ustawienia.", used: "Ten kod był już użyty. Wygeneruj nowy w Airlock → Ustawienia.", expired: "Kod wygasł (ważny 15 minut). Wygeneruj nowy w Airlock → Ustawienia.", down: "Nie mogę teraz połączyć się z Airlock. Spróbuj za chwilę." },
     notLinked: "Ten czat nie jest połączony z żadnym portfelem. Połącz go w Airlock → Ustawienia.",
@@ -167,7 +181,7 @@ export const TEXT = {
     open: VOCAB.pl.boarding,
   },
   en: {
-    welcome: "Airlock protects sends to strangers (SOL, USDC and other tokens): for a while they stay reversible, and an AI agent checks the recipient on CoinGecko data.\n\nTo get notifications here, link Telegram in Airlock → Settings.",
+    welcome: "Airlock protects sends to strangers (SOL, USDC and other tokens): for a while they stay reversible, and an AI agent checks the recipient’s wallet history.\n\nTo get notifications here, link Telegram in Airlock → Settings.",
     linked: (o: string) => `Linked to wallet <code>${short(o)}</code>. I'll message you when the agent rates a send, when it arrives or comes back to you.`,
     claimErr: { unknown: "This code doesn't work. Create a new one in Airlock → Settings.", used: "This code was already used. Create a new one in Airlock → Settings.", expired: "The code expired (valid for 15 minutes). Create a new one in Airlock → Settings.", down: "Can't reach Airlock right now. Try again in a moment." },
     notLinked: "This chat isn't linked to a wallet. Link it in Airlock → Settings.",

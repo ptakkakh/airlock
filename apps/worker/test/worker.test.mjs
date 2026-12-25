@@ -4,6 +4,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
+import nacl from "tweetnacl";
 
 process.env.WORKER_DB_PATH = ":memory:";
 process.env.TELEGRAM_BOT_USERNAME = "";
@@ -24,6 +25,10 @@ before(async () => {
 });
 
 const pk = () => Keypair.generate().publicKey.toBase58();
+/** base64 wallet signature over a text */
+const sign = (kp, text) => Buffer.from(nacl.sign.detached(new TextEncoder().encode(text), kp.secretKey)).toString("base64");
+const wall = () => Math.floor(Date.now() / 1000);
+const linkBody = (kp, ts = wall()) => { const owner = kp.publicKey.toBase58(); return { owner, ts, signature: sign(kp, shared.telegramLinkMessage({ owner, ts })) }; };
 const NOW = 1_800_000_000;
 const iso = (ts) => new Date(ts * 1000).toISOString();
 
@@ -210,7 +215,7 @@ test("API contract (in-memory db)", async () => {
     upsertFromChain: async () => ({ found: false, isNew: false }), faucet: async () => ({ ok: true, sig: "s" }), status: () => ({ test: true }),
     tokens: async (mints) => mints.map((mint) => ({ mint, symbol: "SOL", name: "Solana", decimals: 9, priceUsd: 150 })),
   });
-  const owner = pk(), pending = pk(), recipient = pk();
+  const kp = Keypair.generate(), owner = kp.publicKey.toBase58(), pending = pk(), recipient = pk();
   DB.flights.upsert({ pending, vault: pk(), owner, recipient, mint: pk(), symbol: "SOL", decimals: 9, amount: 0.25, nonce: 0, createdTs: NOW, floorTs: NOW + 60, maxTs: NOW + 600, releaseTs: NOW + 600, isSelf: false, kind: 0, status: "in_air" });
   const j = async (r) => ({ status: r.status, body: await r.json() });
 
@@ -239,10 +244,28 @@ test("API contract (in-memory db)", async () => {
   assert.equal(radio.body[0].kind, "call");
 
   const post = (path, body) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  assert.equal((await post(`/flights/${pending}/label`, { label: "Brat", owner: pk() })).status, 403);
-  assert.equal((await post(`/flights/${pending}/label`, { label: "Brat", owner, contact: "bad" })).status, 400);
-  assert.deepEqual((await j(await post(`/flights/${pending}/label`, { label: "Brat", owner, contact: recipient }))).body, { ok: true });
-  assert.equal(DB.flights.get(pending).label, "Brat");
+  // details about a transfer: only with the owner's own fresh signature over exactly these details
+  const details = (o = {}, by = kp) => { const d = { owner, pending, label: "Brat", contact: "", ts: wall(), ...o }; return { ...d, signature: sign(by, shared.transferDetailsMessage(d)) }; };
+  const save = async (b) => (await post(`/flights/${pending}/label`, b)).status;
+  const known = pk();
+  assert.equal(await save({ label: "Mama", owner }), 403, "the public address alone proves nothing");
+  assert.equal(await save(details({}, Keypair.generate())), 403, "signed by somebody else");
+  assert.equal(await save({ ...details(), label: "Mama" }), 403, "changed after signing");
+  assert.equal(await save({ ...details(), contact: known }), 403, "contact added after signing");
+  assert.equal(await save(details({ pending: pk() })), 403, "signed for another transfer");
+  assert.equal(await save(details({ ts: wall() - 301 })), 403, "too old");
+  assert.equal(await save(details({ owner: pk() })), 403);
+  assert.equal(await save(details({ contact: "bad" })), 400);
+  assert.equal(await save(details({ contact: recipient })), 400, "the recipient is no known contact of itself");
+  assert.equal(DB.flights.get(pending).label, null, "nothing was stored so far");
+  const good = details({ label: "  Brat\n z   Krakowa ", contact: known });
+  assert.equal(await save(good), 403, "the signed text holds the cleaned name");
+  const cleaned = details({ label: shared.cleanLabel("  Brat\n z   Krakowa "), contact: known });
+  assert.equal(await save(cleaned), 200);
+  assert.equal(await save(cleaned), 403, "a signature works once");
+  assert.equal(DB.flights.get(pending).label, "Brat z Krakowa");
+  assert.equal(DB.flights.raw(pending).contact, known);
+  assert.ok(DB.flights.plannedBy(wall()).some((f) => f.pending === pending), "looked at again with the contact");
 
   const rc = await j(await post(`/flights/${pending}/recheck`, {}));
   assert.equal(rc.body.ok, true);
@@ -259,7 +282,12 @@ test("API contract (in-memory db)", async () => {
   const radar = await j(await app.request("/radar"));
   for (const k of ["generatedAt", "total", "early", "half", "full", "wouldReturn", "reviewedHonest", "rows"]) assert.ok(k in radar.body, `RadarSummary.${k}`);
 
-  const tg = await j(await post("/telegram/link", { owner }));
+  assert.equal((await post("/telegram/link", { owner })).status, 403, "knowing the address is not enough");
+  assert.equal((await post("/telegram/link", { ...linkBody(Keypair.generate()), owner })).status, 403, "signed by somebody else");
+  assert.equal((await post("/telegram/link", linkBody(kp, wall() - 301))).status, 403, "too old");
+  const request = linkBody(kp);
+  const tg = await j(await post("/telegram/link", request));
+  assert.equal((await post("/telegram/link", request)).status, 403, "a signature works once");
   assert.ok(tg.body.code.length >= 6);
   assert.equal(tg.body.url, null);
 
@@ -340,13 +368,13 @@ test("telegram code claim: single use, 15 min expiry, unknown code", () => {
 
 test("internal telegram endpoints require the secret and follow the claim rules", async () => {
   const app = API.createApp({ enqueue: () => true, isBusy: () => false, upsertFromChain: async () => ({ found: false, isNew: false }), faucet: async () => ({ ok: true }), status: () => ({}) });
-  const owner = pk();
+  const kp = Keypair.generate(), owner = kp.publicKey.toBase58();
   const req = (path, body, secret = "test-secret") => app.request(path, {
     method: body ? "POST" : "GET",
     headers: { "content-type": "application/json", ...(secret ? { "x-internal-secret": secret } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const { code } = await (await req("/telegram/link", { owner }, null)).json();
+  const { code } = await (await req("/telegram/link", linkBody(kp), null)).json();
 
   assert.equal((await req("/internal/telegram/claim", { code, chatId: "42", lang: "pl" }, null)).status, 403, "no secret");
   assert.equal((await req("/internal/telegram/claim", { code, chatId: "42", lang: "pl" }, "wrong")).status, 403, "wrong secret");
@@ -386,4 +414,45 @@ test("flights stored before multi-token support read back as USDC", () => {
   const f = DB.flights.get(pending);
   assert.equal(f.symbol, "USDC");
   assert.equal(f.decimals, 6);
+});
+
+test("checking an address before a send: same rules, nothing stored, a repeated question costs nothing", async () => {
+  const { checkRecipient, isChecked } = await import("../dist/check.js");
+  const { R, world } = muleWorld();
+  const src = fakeSources(world);
+  let asked = 0;
+  const counted = { ...src, balances: (...a) => { asked++; return src.balances(...a); } };
+  const ask = { recipient: R, kind: 0, contact: null };
+  const before = DB.db.prepare("SELECT (SELECT COUNT(*) FROM flights) + (SELECT COUNT(*) FROM radio) + (SELECT COUNT(*) FROM evidence) AS n").get().n;
+  const [a, b] = await Promise.all([checkRecipient(ask, counted, NOW), checkRecipient(ask, counted, NOW)]);
+  assert.equal(a.decision, "refund_pending", "one look is never enough for an automatic return");
+  assert.equal(a, b);
+  assert.equal(a.complete, true);
+  const once = asked;
+  await checkRecipient(ask, counted, NOW);
+  assert.equal(asked, once, "answered from memory");
+  assert.ok(isChecked(ask));
+  assert.equal(isChecked({ ...ask, kind: 1 }), false, "a business is another question");
+  assert.equal(DB.db.prepare("SELECT (SELECT COUNT(*) FROM flights) + (SELECT COUNT(*) FROM radio) + (SELECT COUNT(*) FROM evidence) AS n").get().n, before);
+
+  const w2 = muleWorld(), ask2 = { recipient: w2.R, kind: 0, contact: null };
+  assert.equal((await checkRecipient(ask2, fakeSources({ ...w2.world, status: 0 }), NOW)).complete, false);
+  assert.equal(isChecked(ask2), false, "incomplete data is asked for again next time");
+});
+
+test("GET /check: validates, ignores a contact for a business, limits new questions per client", async () => {
+  const seen = [];
+  const base = { enqueue: () => true, isBusy: () => false, upsertFromChain: async () => ({ found: false, isNew: false }), faucet: async () => ({ ok: true }), status: () => ({}) };
+  const app = API.createApp({ ...base, check: async (o) => { seen.push(o); return { decision: "max", card: {} }; } });
+  const R = pk(), K = pk();
+  assert.equal((await app.request("/check?recipient=nope")).status, 400);
+  assert.equal((await app.request(`/check?recipient=${R}&contact=${R}`)).status, 400);
+  assert.equal((await app.request(`/check?recipient=${R}&contact=${K}`)).status, 200);
+  assert.equal((await app.request(`/check?recipient=${R}&kind=1&contact=${K}`)).status, 200);
+  assert.deepEqual(seen, [{ recipient: R, kind: 0, contact: K }, { recipient: R, kind: 1, contact: null }]);
+  let last;
+  for (let i = 0; i < 30; i++) last = await app.request(`/check?recipient=${pk()}`);
+  assert.equal(last.status, 429);
+  assert.equal(seen.length, 30);
+  assert.equal((await API.createApp(base).request(`/check?recipient=${R}`)).status, 503);
 });

@@ -1,5 +1,5 @@
 // Data sources with a per-investigation budget and a call log (URL without key, params, status, sha256 of body).
-// CoinGecko is the only source whose signals can TRIGGER an action. RPC only maps owners, checks freshness
+// Only the history source (CoinGecko or Helius) can TRIGGER an action. RPC only maps owners, checks freshness
 // and bounds age — it can only veto.
 
 import { Connection, PublicKey, type ParsedAccountData } from "@solana/web3.js";
@@ -30,7 +30,8 @@ export function newCtx(cgBudget: number = T.investigationMaxCgCalls, rpcBudget: 
   return { calls: [], cgBudget, rpcBudget, deadline: limits.noDeadline ? Number.MAX_SAFE_INTEGER : Date.now() + ms, allCgOk: true, paginationComplete: true, budgetExceeded: false, onCall };
 }
 
-const cgUsed = (c: Ctx) => c.calls.filter((x) => x.source === "coingecko").length;
+/** Calls to the source of signals (CoinGecko or Helius), as opposed to the plain RPC that can only veto. */
+const cgUsed = (c: Ctx) => c.calls.filter((x) => x.source !== "rpc").length;
 const rpcUsed = (c: Ctx) => c.calls.filter((x) => x.source === "rpc").length;
 
 // ---------------------------------------------------------------- CoinGecko
@@ -39,13 +40,13 @@ const rpcUsed = (c: Ctx) => c.calls.filter((x) => x.source === "rpc").length;
 export function checkCgBudget(ctx: Ctx) {
   if (cgUsed(ctx) >= ctx.cgBudget || Date.now() > ctx.deadline) {
     ctx.budgetExceeded = true;
-    throw new BudgetExceeded(`CoinGecko budget exhausted (${ctx.cgBudget} calls / ${T.investigationMaxMs} ms)`);
+    throw new BudgetExceeded(`data budget exhausted (${ctx.cgBudget} calls / ${T.investigationMaxMs} ms)`);
   }
 }
 
 export function logCall(ctx: Ctx, log: CallLog) {
   ctx.calls.push(log);
-  if (log.source === "coingecko" && log.status !== 200) ctx.allCgOk = false;
+  if (log.source !== "rpc" && log.status !== 200) ctx.allCgOk = false;
   ctx.onCall?.(log);
 }
 
@@ -61,7 +62,7 @@ export async function cg<T>(ctx: Ctx, tool: string, path: string, params: Record
     return { status: 0, body: null };
   }
   let status = 0, text = "", t0 = Date.now();
-  // SPEC §5.7: 2 retries with exponential backoff on 429 / 5xx / timeout
+  // 2 retries with exponential backoff on 429 / 5xx / timeout
   for (let attempt = 0; attempt < 3; attempt++) {
     t0 = Date.now();
     try {
@@ -232,6 +233,11 @@ export async function normalise(ctx: Ctx, subject: string, rows: CgTransferRow[]
   const nonStable = [...new Set(rows.filter((r) => !STABLE_SYMBOLS.has((r.symbol ?? "").toUpperCase())).map((r) => r.token_address))];
   let px: Record<string, number> = {};
   if (nonStable.length) { try { px = await prices(ctx, nonStable); } catch { /* budget: unpriced → usd 0 */ } }
+  return toTransfers(subject, rows, (a) => map.get(a) ?? { owner: a, mapped: false }, px);
+}
+
+/** Rows of either source → deduplicated transfers between wallet owners, valued in USD where a price is known. */
+export function toTransfers(subject: string, rows: CgTransferRow[], ownerOf: (addr: string) => { owner: string; mapped: boolean }, px: Record<string, number>): { transfers: Transfer[]; ownerMap: Record<string, string> } {
   const ownerMap: Record<string, string> = {};
   const seen = new Set<string>();
   const out: Transfer[] = [];
@@ -239,8 +245,7 @@ export async function normalise(ctx: Ctx, subject: string, rows: CgTransferRow[]
     const key = `${r.tx_hash}:${r.direction}:${r.from_address}:${r.to_address}:${r.amount_raw}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const from = map.get(r.from_address) ?? { owner: r.from_address, mapped: false };
-    const to = map.get(r.to_address) ?? { owner: r.to_address, mapped: false };
+    const from = ownerOf(r.from_address), to = ownerOf(r.to_address);
     ownerMap[r.from_address] = from.owner; ownerMap[r.to_address] = to.owner;
     const amount = r.amount != null ? Number(r.amount) : Number(r.amount_raw) / 10 ** (r.decimals ?? 0);
     const stable = STABLE_SYMBOLS.has((r.symbol ?? "").toUpperCase());

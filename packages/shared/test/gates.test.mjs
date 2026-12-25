@@ -130,3 +130,13 @@ test("canonical JSON is key-order independent", () => {
   assert.equal(canonicalize({ b: 1, a: [2, { d: 1, c: 2 }] }), canonicalize({ a: [2, { c: 2, d: 1 }], b: 1 }));
   assert.equal(evidenceHash({ a: 1 }).hex.length, 64);
 });
+
+test("no transfers with incomplete data is 'unknown', not 'brand-new address'", () => {
+  const ok = { allCallsOk: true, paginationComplete: true, budgetExceeded: false, canaryMissingInCg: false };
+  assert.equal(evaluate(base({ completeness: ok })).hypothesis, "H4_fresh_quiet");
+  for (const bad of [{ allCallsOk: false }, { paginationComplete: false }, { budgetExceeded: true }, { canaryMissingInCg: true }]) {
+    const g = evaluate(base({ completeness: { ...ok, ...bad } }));
+    assert.equal(g.hypothesis, "unknown", JSON.stringify(bad));
+    assert.equal(g.decision, "max");
+  }
+});

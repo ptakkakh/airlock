@@ -6,13 +6,13 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-airlock = "toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3"
+airlock = "CDttbzCPTTYtUZ5yZMoPinfKuTzUTodxmsbFUN9WwRmx"
 
 [programs.devnet]
-airlock = "toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3"
+airlock = "CDttbzCPTTYtUZ5yZMoPinfKuTzUTodxmsbFUN9WwRmx"
 
 [programs.mainnet]
-airlock = "toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3"
+airlock = "CDttbzCPTTYtUZ5yZMoPinfKuTzUTodxmsbFUN9WwRmx"
 
 [provider]
 cluster = "devnet"

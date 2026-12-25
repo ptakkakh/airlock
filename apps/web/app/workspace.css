@@ -228,6 +228,8 @@
 /* limits: a decision set in type */
 .limits { color:var(--ink); width:100%; max-width:34rem; }
 .limits__eyebrow { margin:0 0 18px; font-size:15px; font-weight:600; color:var(--text-2); }
+.limits__switch { margin-left:10px; padding:6px 0; border:0; background:none; font:inherit; color:var(--ink); text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+.limits__switch:disabled { opacity:.5; cursor:default; }
 .limits__title { margin:0; font-size:max(32px,min(3.9vw,6.4svh,62px)); line-height:1.07; font-weight:730; letter-spacing:-.022em; text-wrap:balance; }
 .presets { margin-top:28px; border-bottom:1px solid var(--hair); }
 .preset {
@@ -733,3 +735,9 @@
   .numpad button { height:46px; }
   .amount-display { padding-top:12px; }
 }
+
+/* what the agent found out about the recipient, on the review step of a send */
+.check > strong { font-size:16px; }
+.check__advice { margin:6px 0 0; font-size:14px; line-height:1.45; color:var(--text-2); }
+.check > .note { margin:10px 0 0; }
+.check > .note + .report__line,.check__advice + .report__line { margin-top:12px; }

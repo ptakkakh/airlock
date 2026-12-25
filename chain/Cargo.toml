@@ -3,6 +3,7 @@ members = ["programs/*"]
 resolver = "2"
 
 [profile.release]
+opt-level = "z" # an address costs rent per byte: 245 kB instead of 300 kB
 overflow-checks = true
 lto = "fat"
 codegen-units = 1

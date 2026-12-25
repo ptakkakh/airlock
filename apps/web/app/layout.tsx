@@ -14,7 +14,7 @@ const text = Hanken_Grotesk({ subsets: ["latin", "latin-ext"], variable: "--font
 
 export const metadata: Metadata = {
   title: "Airlock",
-  description: "Your SOL or token send to a stranger waits in a Solana program while an AI control tower checks the recipient with CoinGecko data.",
+  description: "Airlock checks the recipient while your transfer waits on Solana. You can cancel until it arrives.",
   icons: { icon: "/icon.svg" },
   appleWebApp: { capable: true, title: "Airlock", statusBarStyle: "default" },
 };

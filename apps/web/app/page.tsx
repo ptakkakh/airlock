@@ -11,9 +11,12 @@ import { Mark } from "@/components/Brand";
 import { Keeper } from "@/components/landing/Keeper";
 import { useCloudPassage } from "@/components/landing/CloudPassage";
 import { LangToggle, useT } from "@/lib/i18n";
+import { returnPath } from "@/lib/returnPath";
+import { CLUSTER, IS_TEST } from "@/lib/config";
 import { COINGECKO_URL } from "@airlock/shared";
 import s from "./landing.module.css";
 
+const REPO_URL = "https://github.com/ptakkakh/airlock";
 const artwork = ["/landing/daylight.webp", "/landing/puffs.webp", "/landing/keeper.webp"];
 
 function useLandingReady() {
@@ -44,6 +47,7 @@ function useLandingReady() {
   return { ready, onReady };
 }
 
+/** CoinGecko supplied the data of the recorded examples, so its credit stands next to them. */
 function Credit() {
   const { t } = useT();
   return <a className={s.credit} href={COINGECKO_URL} target="_blank" rel="noopener noreferrer">
@@ -59,14 +63,14 @@ function Decisions() {
   // Recorded test runs in evidence/decisions. Do not ship raw API payloads to the browser.
   return <>
     <button className={s.demo} onClick={() => setShow(true)}>
-      {pl ? "Zobacz decyzje" : "See agent decisions"} <span aria-hidden>↗</span>
+      {pl ? "Zobacz przykład" : "See an example"} <span aria-hidden>↗</span>
     </button>
-    <MotionDialog open={show} onDismiss={() => setShow(false)} panelClass={s.dialog} label={pl ? "Decyzje agenta" : "Agent decisions"}>
+    <MotionDialog open={show} onDismiss={() => setShow(false)} panelClass={s.dialog} label={pl ? "Przykładowe decyzje" : "Example decisions"}>
       <article>
         <button className={s.close} aria-label={pl ? "Zamknij" : "Close"} onClick={() => setShow(false)}>×</button>
         <div className={s.demoBrand}><Mark size={24}/> Airlock</div>
         <h2 id="decision-title">{pl ? "Jak długo czeka przelew?" : "How long does a transfer wait?"}</h2>
-        <p>{pl ? "Porównaj dwie decyzje agenta z testów USDC na Solanie." : "Compare two agent decisions from test USDC transfers on Solana."}</p>
+        <p>{pl ? "To zależy od historii odbiorcy. Oto dwa przelewy testowe z limitem od 1 do 20 minut." : "It depends on the recipient’s history. Here are two test transfers with limits of 1 to 20 minutes."}</p>
         <div className={s.options}>
           <button aria-pressed={!fresh} onClick={() => changeStep(true, () => setFresh(false))}>{pl ? "Aktywny portfel" : "Active wallet"}</button>
           <button aria-pressed={fresh} onClick={() => changeStep(false, () => setFresh(true))}>{pl ? "Nowy portfel" : "New wallet"}</button>
@@ -74,13 +78,13 @@ function Decisions() {
         <div aria-live="polite">
           <Scene id={Number(fresh)}><div>
           <p>{fresh
-            ? pl ? "Dane były niepełne. Agent nie miał podstaw do skrócenia czasu ochrony." : "The wallet had too little history to justify an earlier delivery."
-            : pl ? "CoinGecko pokazało 90 dni historii. Portfel spełnił wszystkie 6 warunków wcześniejszego doręczenia." : "CoinGecko showed 90 days of history. All six checks for early delivery passed."}</p>
+            ? pl ? "Pusty adres bez żadnej historii. Nic nie przemawiało za wcześniejszym doręczeniem." : "An empty address with no history. Nothing spoke for an earlier delivery."
+            : pl ? "99 dni historii i powracający płatnicy. Portfel spełnił wszystkie 6 warunków wcześniejszego doręczenia." : "99 days of history and returning payers. All six checks for early delivery passed."}</p>
           <b className={s.verdict}><Tower size={20}/>{fresh
-            ? pl ? "Agent zachował pełny czas ochrony." : "The agent kept the full protection time."
-            : pl ? "Agent skrócił oczekiwanie do minimum." : "The agent chose the shortest wait."}</b>
+            ? pl ? "Pełne czekanie: 20 minut." : "Full wait: 20 minutes."
+            : pl ? "Najkrótsze czekanie: 1 minuta." : "Shortest wait: 1 minute."}</b>
           <p>{pl ? "Możesz cofnąć przelew do chwili doręczenia." : "You can cancel until delivery."}</p>
-          <details><summary>{pl ? "Źródła i numer testu" : "Sources and test ID"}</summary><small>{fresh ? "3 × CoinGecko · 1 × RPC · 459af60234a2" : "7 × CoinGecko · 13 × RPC · 557d46228838"}</small></details>
+          <details><summary>{pl ? "Źródła i numer testu" : "Sources and test ID"}</summary><small>{fresh ? "6 × CoinGecko · 3 × RPC · 48d84ed033dd" : "20 × CoinGecko · 16 × RPC · c826b6f0a89c"}</small></details>
           </div></Scene>
         </div>
         <Credit />
@@ -118,7 +122,7 @@ export default function Landing() {
   const enter = useCallback(() => {
     if (!publicKey || active) return;
     void import("@/lib/chain").then(m => m.warmHangar(connection, publicKey)).catch(() => {});
-    fly();
+    fly(returnPath(location.search)); // back to the transfer a Telegram button opened, else the dashboard
   }, [publicKey, active, connection, fly]);
   const scene = useRef<HTMLElement>(null);
   const { ready, onReady } = useLandingReady();
@@ -150,7 +154,7 @@ export default function Landing() {
       <section className={s.hero}>
         <div className={s.copy}>
           <h1>{pl ? <>Ty wysyłasz.<br/>Ja sprawdzam<br/>odbiorcę.</> : <>You hit send.<br/>I check who<br/>gets paid.</>}</h1>
-          <p>{pl ? "Jestem Airlock. Sprawdzam historię portfela w CoinGecko. Jeśli wykryję podejrzany schemat, mogę zwrócić Ci pieniądze." : "I’m Airlock. I check the wallet’s history with CoinGecko and can return your money if I spot a suspicious pattern."}</p>
+          <p>{pl ? "Jestem Airlock. Przelew czeka na Solanie, a ja sprawdzam historię portfela odbiorcy. Do chwili doręczenia możesz go cofnąć." : "I’m Airlock. Your transfer waits on Solana while I check the recipient’s wallet history. You can cancel until it arrives."}</p>
           <div className={s.actions}>
             <button className={s.connect} disabled={active}
               onPointerEnter={() => router.prefetch("/app")} onFocus={() => router.prefetch("/app")}
@@ -163,9 +167,9 @@ export default function Landing() {
         <Keeper scene={scene} onReady={onReady} />
       </section>
       <footer className={s.bar}>
-        <span><svg width="19" viewBox="0 0 24 20" fill="currentColor" aria-hidden><path d="M4 1h20l-4 4H0zm-4 7h20l4 4H4zm4 7h20l-4 4H0z"/></svg>Solana</span>
+        <span><svg width="19" viewBox="0 0 24 20" fill="currentColor" aria-hidden><path d="M4 1h20l-4 4H0zm-4 7h20l4 4H4zm4 7h20l-4 4H0z"/></svg>{IS_TEST && (pl ? "Wersja testowa · " : "Preview · ")}Solana{IS_TEST && ` ${CLUSTER}`}</span>
         <DemoButton />
-        <Credit />
+        <a className={s.credit} href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
       </footer>
       <div className={s.curtain} aria-hidden><i/><i/><i/></div>
     </main>

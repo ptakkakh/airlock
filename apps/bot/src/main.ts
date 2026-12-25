@@ -2,6 +2,7 @@
 
 import { BOT_DRY_RUN, BOT_PORT, INTERNAL_SECRET, TELEGRAM_BOT_TOKEN, WEB_APP_URL, WORKER_URL } from "./env.js";
 import { createBot, setCommands } from "./bot.js";
+import { isPublicUrl } from "./format.js";
 import { startServer, type Send } from "./server.js";
 import { workerClient } from "./worker.js";
 
@@ -34,7 +35,7 @@ startServer(BOT_PORT, {
 });
 console.log(`[bot] internal server on :${BOT_PORT} · mode ${mode} · worker ${WORKER_URL} · web ${WEB_APP_URL}`);
 if (INTERNAL_SECRET === "change-me") console.warn("[bot] INTERNAL_SECRET is the default — set a real one outside local dev");
-if (!WEB_APP_URL.startsWith("https://")) console.log("[bot] WEB_APP_URL is not https — buttons open as plain links, not as a Mini App");
+if (!isPublicUrl(WEB_APP_URL)) console.log("[bot] WEB_APP_URL is a private address — messages go out without buttons");
 
 if (!bot) {
   console.log("[bot] bot disabled: TELEGRAM_BOT_TOKEN not set (/notify still answers)");

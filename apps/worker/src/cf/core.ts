@@ -5,11 +5,13 @@ import { COINGECKO_ATTRIBUTION } from "@airlock/shared";
 import { createBot } from "../../../bot/src/bot.js";
 import { handleNotify } from "../../../bot/src/notify.js";
 import { createApp } from "../api.js";
+import { checkRecipient } from "../check.js";
 import { enqueue, isBusy, runDecision, scheduler } from "../agent.js";
-import { crankOnce, recheckAll } from "../crank.js";
+import { moveMoney, recheckAll, recheckPlanned, RELEASE_COST } from "../crank.js";
 import { flights, journalStore, kv, now, radio, runs, setDriver, telegram, db } from "../db.js";
-import { AGENT, CRANK, COINGECKO_API_KEY, INTERNAL_SECRET, TELEGRAM_BOT_USERNAME, WEB_APP_URL } from "../env.js";
+import { AGENT, CRANK, COINGECKO_API_KEY, DATA_LABEL, DATA_SOURCE, HEARTBEAT_URL, INTERNAL_SECRET, TELEGRAM_BOT_USERNAME, WEB_APP_URL } from "../env.js";
 import { faucet } from "../faucet.js";
+import { heartbeat, mark } from "../health.js";
 import { serverLlm } from "../llm.js";
 import { flushNotifications, setNotifySink } from "../notify.js";
 import { reconcile, upsertFromChain } from "../listener.js";
@@ -76,14 +78,14 @@ export function init(doCtx: any) {
     });
   }
 
-  const flags = { coingecko: !!COINGECKO_API_KEY, llm: serverLlm(), agentKey: !!AGENT, crankKey: !!CRANK, sampler: false, telegram: !!TELEGRAM_BOT_USERNAME, runtime: "cloudflare" };
-  app = createApp({ enqueue, isBusy, upsertFromChain, faucet, tokens: tokenQuotes, status: () => ({ ...flags }), persistLimits: true });
-  console.log(`[tower] up · crank ${CRANK ? CRANK.publicKey.toBase58() : "none"} · agent ${AGENT ? AGENT.publicKey.toBase58() : "none"} · ${COINGECKO_ATTRIBUTION}`);
+  const flags = { coingecko: DATA_SOURCE === "coingecko" && !!COINGECKO_API_KEY, dataSource: DATA_SOURCE, llm: serverLlm(), agentKey: !!AGENT, crankKey: !!CRANK, sampler: false, telegram: !!TELEGRAM_BOT_USERNAME, runtime: "cloudflare" };
+  app = createApp({ enqueue, isBusy, upsertFromChain, faucet, tokens: tokenQuotes, check: (o) => checkRecipient(o), status: () => ({ ...flags }), persistLimits: true });
+  console.log(`[tower] up · crank ${CRANK ? CRANK.publicKey.toBase58() : "none"} · agent ${AGENT ? AGENT.publicKey.toBase58() : "none"} · recipient history: ${DATA_SOURCE === "coingecko" ? COINGECKO_ATTRIBUTION : DATA_LABEL}`);
 }
 
 // ------------------------------------------------------------------ HTTP
 
-const IMPORTABLE = new Set(["flights", "radio", "evidence", "owners", "tg_links", "tg_codes", "tg_chats", "agent_settings", "kv"]);
+const IMPORTABLE = new Set(["flights", "radio", "evidence", "owners", "tg_links", "tg_codes", "tg_chats", "agent_settings", "kv", "lanes"]);
 
 /** One-off data move from the old Node worker's SQLite (x-internal-secret). */
 async function importRows(req: Request): Promise<Response> {
@@ -127,8 +129,10 @@ export async function tick(): Promise<void> {
   ticking = true;
   try {
     await runCounted(LIMIT, async () => {
-      try { await crankOnce(); } catch (e) { console.warn("[crank]", (e as Error).message); }
-      try { await reconcile(); } catch (e) { console.warn("[reconcile]", (e as Error).message); }
+      // new transfers first: deliveries that keep failing must not use up the requests needed to notice them
+      try { await reconcile(RELEASE_COST); mark("chain", null); } catch (e) { mark("chain", (e as Error).message); console.warn("[reconcile]", (e as Error).message); }
+      try { mark("crank", await moveMoney()); } catch (e) { mark("crank", (e as Error).message); console.warn("[crank]", (e as Error).message); }
+      recheckPlanned();
       const d = new Date();
       const hourKey = d.toISOString().slice(0, 13);
       if (d.getUTCMinutes() >= 7 && kv.get("hourly") !== hourKey) {
@@ -138,6 +142,7 @@ export async function tick(): Promise<void> {
       }
       await flushNotifications();
     });
+    await runCounted(1, () => heartbeat(HEARTBEAT_URL));
     // watchdog: runs waiting but no alarm armed (e.g. after a restart)
     if (runs.count() > 0 && (await ctx.storage.getAlarm()) == null) armAlarm(100);
   } finally { ticking = false; }

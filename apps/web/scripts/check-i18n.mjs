@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 // Product names, protocol identifiers and names in the language picker are invariant.
-const invariant = new Set(["Airlock", "CoinGecko API", "Solana", "Solana RPC", "Phantom", "sk-or-…", "× CoinGecko (", "× CoinGecko ·", "× Solana RPC", "Solscan", "USDC", "Polski", "English", "/start"]);
+const invariant = new Set(["Airlock", "CoinGecko API", "Solana", "Solana RPC", "Phantom", "sk-or-…", "× CoinGecko (", "× CoinGecko ·", "× Helius ·", "× Solana RPC", "Solscan", "GitHub", "USDC", "Polski", "English", "/start"]);
 const attributes = new Set(["title", "aria-label", "aria-description", "aria-valuetext", "placeholder", "alt", "label"]);
 const issues = [];
 

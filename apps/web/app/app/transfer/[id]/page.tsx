@@ -1,6 +1,6 @@
 "use client";
 
-import { conditionText, radioText, reportAdvice, reportTitle, txText } from "@/lib/agentCopy";
+import { conditionText, radioText, reportAdvice, reportTitle, txText, tidyNumbers } from "@/lib/agentCopy";
 import { sound } from "@/lib/sound";
 import { Reveal } from "@/components/Motion";
 import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -86,12 +86,12 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
           <Reveal>{wantCancel && <div className="note" style={{ marginTop: 16 }}>{t("cancelHint")}</div>}</Reveal>
           {confirming ? (
             <div className="cancel-confirm" role="alertdialog" aria-labelledby="cancel-confirm-q" style={{ marginTop: wantCancel ? 10 : 18 }}>
-              <p id="cancel-confirm-q">{t("turnBackConfirm")}</p>
+              <p id="cancel-confirm-q">{t(f.fromLane ? "turnBackConfirmWallet" : "turnBackConfirm")}</p>
               <div className="row" style={{ gap: 10 }}>
                 <button className="btn btn--danger grow" disabled={busy !== null} autoFocus
                   onClick={async () => {
                     setBusy("back"); setMsg(null);
-                    try { await actions.turnBack(f); cancelled.current = true; setF(settle(f)); haptic("warning"); sound("return"); setMsg("returned"); load(); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); setConfirming(false); }
+                    try { await actions.turnBack(f); cancelled.current = true; setF(settle(f)); haptic("warning"); sound("return"); setMsg(f.fromLane ? "returnedWallet" : "returned"); load(); } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setBusy(null); setConfirming(false); }
                   }}>
                   <Return /> {busy === "back" ? "…" : t("turnBackYes")}
                 </button>
@@ -183,10 +183,12 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
         </Fold>
       </div>
 
-      {/* CoinGecko attribution stays visible whatever is folded */}
+      {/* the data source stays visible whatever is folded; CoinGecko is credited only when its data was used */}
       {f.card
-        ? <Attribution>{f.card.sources.coingeckoCalls} × CoinGecko · {f.card.sources.rpcCalls} × Solana RPC</Attribution>
-        : radio.some((l) => l.kind === "call") && <Attribution />}
+        ? f.card.sources.heliusCalls
+          ? <div className="attribution">{f.card.sources.heliusCalls} × Helius · {f.card.sources.rpcCalls} × Solana RPC</div>
+          : <Attribution>{f.card.sources.coingeckoCalls} × CoinGecko · {f.card.sources.rpcCalls} × Solana RPC</Attribution>
+        : radio.some((l) => l.kind === "call" && l.text.includes("CoinGecko")) && <Attribution />}
 
       <button className="btn btn--ghost btn--sm" style={{ marginTop: 18 }} onClick={async () => { await navigator.clipboard.writeText(`${location.origin}/arrivals/${f.pending}`); sound("select"); setMsg("copied"); }}>
         {t("copyLink")}
@@ -194,10 +196,6 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
     </>
   );
 }
-
-/** The agent writes raw figures ("balance $0.945477162552407"); show at most two decimals. */
-const tidyNumbers = (text: string) => text.replace(/(\d+)([.,])(\d{3,})/g, (_, i: string, sep: string, d: string) =>
-  String(Number(Number(`${i}.${d}`).toFixed(2))).replace(".", sep));
 
 /** A section that folds; the heading shows a one-line answer so the closed state still says something. */
 /** keepHint: the hint is the answer itself (not a preview of the body), so it stays when open. */

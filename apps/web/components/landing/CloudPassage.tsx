@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import s from "./passage.module.css";
 
 type CoveredAction = () => void;
-const Passage = createContext({ active: false, enter: () => {}, flyThrough: (_covered: CoveredAction) => {} });
+const Passage = createContext({ active: false, enter: (_to?: string) => {}, flyThrough: (_covered: CoveredAction) => {} });
 export const useCloudPassage = () => useContext(Passage);
 
 // One compositor timeline across both pages. Data readiness never pauses it.
@@ -20,7 +20,7 @@ export function CloudPassage({ children }: { children: ReactNode }) {
     sound("cloud");
     setCovered(() => action);
   }, []);
-  const enter = useCallback(() => flyThrough(() => router.push("/app")), [flyThrough, router]);
+  const enter = useCallback((to = "/app") => flyThrough(() => router.push(to)), [flyThrough, router]);
 
   useEffect(() => {
     if (!covered) return;

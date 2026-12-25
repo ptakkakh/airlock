@@ -12,6 +12,8 @@ import { explainError, useAirlockActions, useHangar } from "@/lib/chain";
 import { useT, type Key } from "@/lib/i18n";
 import { short } from "@/lib/format";
 import { api } from "@/lib/api";
+import { signText } from "@/lib/sign";
+import { telegramLinkMessage } from "@airlock/shared";
 import { solscanAccount } from "@/lib/config";
 import { AgentSettingsCard } from "@/components/AgentSettings";
 
@@ -28,10 +30,21 @@ export default function SettingsPage() {
 function Inner() {
   const { t, duration, lang } = useT();
   const h = useHangar();
-  const { publicKey } = useWallet();
+  const { publicKey, signMessage } = useWallet();
   const actions = useAirlockActions();
   const [msg, setMsg] = useState<Key | null>(null);
   const [link, setLink] = useState<{ code: string; url: string | null } | null>(null);
+  const [linking, setLinking] = useState(false);
+  // the wallet signs the request: whoever claims the code gets this wallet's notifications
+  const linkTelegram = async () => {
+    if (!publicKey) return;
+    if (!signMessage) { setMsg("noSign"); sound("error"); return; }
+    setLinking(true); setMsg(null);
+    try {
+      const owner = publicKey.toBase58(), ts = Math.floor(Date.now() / 1000);
+      setLink(await api.telegramLink({ owner, ts, signature: await signText(signMessage, telegramLinkMessage({ owner, ts })) }));
+    } catch (e) { setMsg(explainError(e)); sound("error"); } finally { setLinking(false); }
+  };
   const ok = useVaultOrHome(h.loading, !!h.vault);
   if (h.loading) return <Skeleton kind="rows" rows={4} />;
   if (!ok || !h.vault) return null;
@@ -81,9 +94,7 @@ function Inner() {
           link.url ? <a className="btn btn--primary btn--block" href={link.url} target="_blank" rel="noreferrer"><Telegram /> {t("openBot")}</a>
             : <div className="mono" style={{ fontSize: 20, textAlign: "center" }}>/start {link.code}</div>
         ) : (
-          <button className="btn btn--soft btn--block" onClick={async () => {
-            try { setLink(await api.telegramLink(publicKey!.toBase58())); } catch (e) { setMsg(explainError(e)); sound("error"); }
-          }}><Telegram /> {t("linkTelegram")}</button>
+          <button className="btn btn--soft btn--block" disabled={linking} onClick={linkTelegram}><Telegram /> {linking ? t("signing") : t("linkTelegram")}</button>
         )}
       </div>
       <Reveal>{msg && <div className="note">{t(msg)}</div>}</Reveal>

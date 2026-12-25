@@ -6,11 +6,10 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { Tower } from "./icons";
 import { api, agentSettingsMessage, type AgentSettings } from "@/lib/api";
 import { useT, type Key } from "@/lib/i18n";
+import { signText } from "@/lib/sign";
 
 const sha256Hex = async (s: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-const toB64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 
 /**
  * Which AI model this wallet's agent uses, through OpenRouter. By default the server's key and model;
@@ -41,8 +40,8 @@ export function AgentSettingsCard() {
       const ts = Math.floor(Date.now() / 1000);
       const m = mode === "reset" ? "" : model.trim();
       const k = mode === "reset" ? "server" : key.trim() ? `own:${await sha256Hex(key.trim())}` : "keep";
-      const sig = await signMessage(new TextEncoder().encode(agentSettingsMessage({ owner, model: m, key: k, ts })));
-      const next = await api.saveAgentSettings({ owner, model: m, key: k, ts, signature: toB64(sig), apiKey: k.startsWith("own:") ? key.trim() : undefined });
+      const signature = await signText(signMessage, agentSettingsMessage({ owner, model: m, key: k, ts }));
+      const next = await api.saveAgentSettings({ owner, model: m, key: k, ts, signature, apiKey: k.startsWith("own:") ? key.trim() : undefined });
       setS(next); setModel(next.model ?? ""); setKey("");
       setNote({ bad: false, text: "modelSaved" });
     } catch (e) {

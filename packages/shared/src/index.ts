@@ -6,3 +6,4 @@ export * from "./program.js";
 export * from "./evidence.js";
 export * from "./card.js";
 export * from "./copy.js";
+export * from "./signed.js";

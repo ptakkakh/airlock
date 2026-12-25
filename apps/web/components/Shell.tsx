@@ -14,6 +14,7 @@ import { TOUR_EVENT } from "./Tour";
 import { Back, Board, Gear, Hangar, Plane, Radar, Wallet } from "./icons";
 import { LangToggle, useT } from "@/lib/i18n";
 import { short } from "@/lib/format";
+import { connectUrl } from "@/lib/returnPath";
 import { IS_TEST, solscanAccount } from "@/lib/config";
 import { inTelegram, tg } from "@/lib/telegram";
 
@@ -119,8 +120,10 @@ export function WalletPill() {
 
 /** The address pill opens a small menu; disconnecting is a deliberate last item, never the click itself. */
 function WalletMenu({ address, onDisconnect }: { address: string; onDisconnect: () => void }) {
-  const { lang } = useT();
+  const { t, lang } = useT();
+  const { wallet } = useWallet();
   const pl = lang === "pl";
+  const name = wallet?.adapter.name === "Burner Wallet" ? t("burner") : wallet?.adapter.name;
   const [open, setOpenRaw] = useState(false);
   // The panel stays mounted while it plays its leave animation, like every other overlay here.
   const [shown, setShown] = useState(false);
@@ -152,7 +155,7 @@ function WalletMenu({ address, onDisconnect }: { address: string; onDisconnect: 
         <div className={`wallet-menu__panel${open ? "" : " is-leaving"}`} role="menu" inert={!open}
           onAnimationEnd={() => { if (!open) setShown(false); }}>
           <div className="wallet-menu__head">
-            <small>{pl ? "Połączony portfel" : "Connected wallet"}</small>
+            <small>{pl ? "Połączony portfel" : "Connected wallet"}{name ? `: ${name}` : ""}</small>
             <span className="mono">{address}</span>
           </div>
           <button role="menuitem" onClick={copy}>{copied ? (pl ? "Skopiowano" : "Copied") : (pl ? "Kopiuj adres" : "Copy address")}</button>
@@ -233,7 +236,7 @@ function useWalletGate(): "ready" | "wait" {
     return () => clearTimeout(id);
   }, [wallet]);
   const gone = !publicKey && !connecting && !grace;
-  useEffect(() => { if (gone) router.replace("/?connect=1"); }, [gone, router]);
+  useEffect(() => { if (gone) router.replace(connectUrl(location.pathname + location.search)); }, [gone, router]);
   return publicKey ? "ready" : "wait";
 }
 

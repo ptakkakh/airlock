@@ -47,7 +47,7 @@ export interface ContactCheck {
   known: string;
   /** K is alive (activity in the last 7 days) */
   alive: boolean;
-  /** K paid R (or R == K) in the available window */
+  /** K paid R in the available window */
   linked: boolean;
   txHashes: string[];
 }
@@ -137,7 +137,8 @@ export interface CallLog {
   status: number;
   ms: number;
   sha256Body: string;
-  source: "coingecko" | "rpc";
+  /** coingecko or helius = signals; rpc = plain Solana RPC, which can only veto */
+  source: "coingecko" | "helius" | "rpc";
   tool: string;
 }
 
@@ -166,7 +167,7 @@ export interface ExplanationCard {
   headline: string;
   lines: ExplanationLine[];
   advice: string;
-  sources: { coingeckoCalls: number; rpcCalls: number; endpoints: string[] };
+  sources: { coingeckoCalls: number; /** absent on cards made before Helius was a source */ heliusCalls?: number; rpcCalls: number; endpoints: string[] };
 }
 
 /** State of a pending send as served by the worker API. */
@@ -189,6 +190,8 @@ export interface FlightDto {
   releaseTs: number;
   isSelf: boolean;
   kind: 0 | 1;
+  /** paid to a protected address from any wallet: a return goes to the owner's wallet, not into Airlock */
+  fromLane?: boolean;
   status: FlightStatus;
   decision: Decision | null;
   evidenceHash: string | null;

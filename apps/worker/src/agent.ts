@@ -5,15 +5,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import {
-  buildCard, evaluate, evidenceHash, fromHex, ixMemo, ixRefund, ixWindow, mainnetMintOf, memoText, validateLlmText, DECISION_COPY, HYPOTHESIS_COPY,
-  type CallLog, type Decision, type Evidence, type FlightDto, type GateResult, type Observation,
+  ata, buildCard, evaluate, evidenceHash, fromHex, isNativeMint, ixCreateAtaIdempotent, ixMemo, ixRefund, ixWindow, mainnetMintOf, memoText, validateLlmText, DECISION_COPY, HYPOTHESIS_COPY, T,
+  type CallLog, type Decision, type Evidence, type FlightDto, type GateResult, type Observation, type PendingAccount,
 } from "@airlock/shared";
 import { evidenceStore, flights, kv, now, radio } from "./db.js";
 import { runNow } from "./runtime.js";
-import { AGENT, CLUSTER, EVIDENCE_DIR, PROGRAM_ID } from "./env.js";
+import { AGENT, CLUSTER, COINGECKO_API_KEY, DATA_SOURCE, EVIDENCE_DIR, PROGRAM_ID } from "./env.js";
+import { mark } from "./health.js";
 import { resolveLlm } from "./llm.js";
 import { notifyBot } from "./notify.js";
-import { chainNow, explainTxError, fetchPending, fetchVaultAgent, sendTx } from "./chain.js";
+import { chainNow, explainTxError, fetchPending, fetchVaultAgent, isForeignVault, sendTx } from "./chain.js";
 import { investigate, llmHeadline, PROMPT_VERSION, type CachedObs, type InvestigateOpts, type Subject } from "./investigator.js";
 
 export const WORKER_VERSION = "0.1.0";
@@ -72,7 +73,7 @@ export function buildEvidence(pending: string, g: GateResult, calls: CallLog[], 
     model,
     prompt_version: PROMPT_VERSION,
     created_at: createdAt,
-    versions: { worker: WORKER_VERSION, gates: "spec-5.4-v1", prompt: PROMPT_VERSION },
+    versions: { worker: WORKER_VERSION, gates: "gates-v1", prompt: PROMPT_VERSION },
     observation_summary: {},
   };
   return ev;
@@ -85,7 +86,7 @@ const DECISION_MEANING: Record<GateResult["decision"], string> = {
   max: "the payment waits the full protection time; the sender can still cancel it",
   extend_max: "data was incomplete, so the payment waits the full protection time; the sender can still cancel it",
   refund_pending: "the recipient looks suspicious; a second check is needed before anything is returned",
-  refund: "the money went back to the sender's protected balance",
+  refund: "the money went back to the sender",
 };
 
 function headlinePrompt(f: FlightDto, g: GateResult) {
@@ -143,11 +144,17 @@ export async function runDecision(pending: string, mode: "full" | "recheck", pro
     radio.push({ pending, ts: now(), kind: "error", text: "Transfer is no longer on the way — nothing to evaluate." });
     return null;
   }
+  if (await isForeignVault(row.vault)) {
+    radio.push({ pending, ts: now(), kind: "error", text: "This Airlock account uses another agent — not evaluated here." });
+    return null;
+  }
   if (acc.releaseTs !== row.release_ts) flights.setRelease(pending, acc.releaseTs);
   const f = flights.get(pending)!;
+  // the recipient's own address says nothing about who they are, so it is no known contact
+  const contact = row.contact && row.contact !== f.recipient ? (row.contact as string) : null;
   const subj: Subject = {
     pending, recipient: f.recipient, isSelf: f.isSelf, kind: f.kind, createdTs: f.createdTs, floorTs: f.floorTs, maxTs: f.maxTs, releaseTs: acc.releaseTs,
-    contact: (row.contact as string | null) ?? null, previousR1PassTs: (row.r1_pass_ts as number | null) ?? null,
+    contact, previousR1PassTs: (row.r1_pass_ts as number | null) ?? null,
     mint: mainnetMintOf(CLUSTER, f.mint),
   };
   let lineNo = 0;
@@ -157,7 +164,9 @@ export async function runDecision(pending: string, mode: "full" | "recheck", pro
     radio.push({ pending, ts: now(), kind, text, meta });
     progress?.onRadio(lineNo);
   };
-  const cache = mode === "recheck" ? loadCache(pending) : null;
+  let cache = mode === "recheck" ? loadCache(pending) : null;
+  // a short re-check never looks at the contact: one that was added later needs a full investigation
+  if (contact && cache?.contact?.known !== contact) cache = null;
   const llmCfg = resolveLlm(f.owner);
   const opts: InvestigateOpts = { mode, cache, radio: push, llmCfg, now: runNow() };
   const inv = await investigate(subj, opts);
@@ -199,18 +208,24 @@ export async function runDecision(pending: string, mode: "full" | "recheck", pro
   const action = planAction({ ...f, releaseTs: acc.releaseTs }, g, chainTs, decisionChanged);
   let tx: string | null = null;
   if (action.kind !== "none") {
-    tx = await signAction(pending, f, action, hash, hex, push);
+    tx = await signAction(pending, f, acc, action, hash, hex, push);
   } else {
     push("thought", `No transaction: ${action.reason}.`);
   }
   // stored only now: a run that is resumed (see runtime.ts) must read the same flight state in every pass
   flights.setDecision(pending, { decision: g.decision, card, evidenceHash: hex, r1PassTs });
+  if (r1PassTs !== null && g.decision !== "refund") {
+    // an automatic return needs a second look ≥10 min after the first; plan it, the hourly round may come too late
+    const second = r1PassTs + T.r1MinSecsBetweenEvals + 5;
+    if (second < flights.get(pending)!.releaseTs) flights.planEval(pending, second);
+  }
+  if (DATA_SOURCE === "helius" || COINGECKO_API_KEY) mark("data", inv.obs.completeness.allCallsOk ? null : "failed calls");
   kv.set(`obs:${pending}`, JSON.stringify(inv.cache));
-  await notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx });
+  await notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx, dataComplete: g.d.pass });
   return { decision: g.decision, evidenceHash: hex, action, tx, obs: inv.obs };
 }
 
-async function signAction(pending: string, f: FlightDto, action: ChainAction, hash: Uint8Array, hex: string, push: (k: any, t: string, m?: Record<string, unknown>) => void): Promise<string | null> {
+async function signAction(pending: string, f: FlightDto, acc: PendingAccount, action: ChainAction, hash: Uint8Array, hex: string, push: (k: any, t: string, m?: Record<string, unknown>) => void): Promise<string | null> {
   if (!AGENT) { push("error", "No agent key configured — decision recorded off-chain only."); return null; }
   const vaultAgent = await fetchVaultAgent(f.vault);
   if (vaultAgent !== AGENT.publicKey.toBase58()) {
@@ -224,7 +239,10 @@ async function signAction(pending: string, f: FlightDto, action: ChainAction, ha
     ixs.push(ixWindow(PROGRAM_ID, action.kind, { agent, vault, pending: pk, newTs: action.newTs, evidenceHash: hash }));
     memoAction = action.kind;
   } else if (action.kind === "refund") {
-    ixs.push(ixRefund(PROGRAM_ID, { signer: agent, vault, owner: new PublicKey(f.owner), pending: pk, mint: new PublicKey(f.mint), evidenceHash: hash }));
+    const owner = new PublicKey(f.owner), mint = new PublicKey(f.mint);
+    // tokens go back to the owner's own token account, which may have been closed since
+    if (acc.fromLane && !isNativeMint(mint)) ixs.push(ixCreateAtaIdempotent(agent, owner, mint));
+    ixs.push(ixRefund(PROGRAM_ID, { signer: agent, vault, owner, pending: pk, mint, evidenceHash: hash, fromLane: acc.fromLane, rentTo: acc.rentTo }));
     memoAction = "refund";
   } else {
     // decision recorded at max without a window change: anchor the evidence hash with a Memo only
@@ -236,8 +254,8 @@ async function signAction(pending: string, f: FlightDto, action: ChainAction, ha
     kv.set(`anchored:${pending}`, hex);
     if (action.kind === "shorten" || action.kind === "extend") flights.setRelease(pending, action.newTs, sig);
     else if (action.kind === "refund") flights.setStatus(pending, "returned", sig);
-    else flights.setStatus(pending, "in_air", sig);
-    const what = action.kind === "memo" ? "Evidence anchored on-chain (Memo)" : action.kind === "refund" ? "Returned to Airlock" : `Protection time ${action.kind === "shorten" ? "shortened" : "extended"}, arrives ${new Date(((action as { newTs: number }).newTs) * 1000).toISOString().slice(11, 19)} UTC`;
+    else flights.setTx(pending, sig); // not the status: the transfer may have ended while we waited
+    const what = action.kind === "memo" ? "Evidence anchored on-chain (Memo)" : action.kind === "refund" ? `Returned to ${acc.fromLane ? "the sender's wallet" : "Airlock"}` : `Protection time ${action.kind === "shorten" ? "shortened" : "extended"}, arrives ${new Date(((action as { newTs: number }).newTs) * 1000).toISOString().slice(11, 19)} UTC`;
     push("tx", `${what} · tx ${sig.slice(0, 8)}…`, { sig, action: action.kind, evidenceHash: hex });
     return sig;
   } catch (e) {

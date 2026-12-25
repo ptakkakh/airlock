@@ -5,10 +5,14 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { PublicKey } from "@solana/web3.js";
-import type { RadioLine } from "@airlock/shared";
-import { db, evidenceStore, flights, kv, now, radio, telegram } from "./db.js";
+import { cleanLabel, laneMessage, telegramLinkMessage, transferDetailsMessage, type RadioLine } from "@airlock/shared";
+import { db, evidenceStore, flights, kv, lanes, now, radio, telegram, type LaneRow } from "./db.js";
+import { isChecked, type CheckRequest, type CheckResult } from "./check.js";
+import { addLane } from "./lanes.js";
 import { publicSettings, saveSettings, type SaveBody } from "./llm.js";
+import { health } from "./health.js";
 import { clientIp, RateLimiter } from "./ratelimit.js";
+import { verifyOwnerOnce } from "./signed.js";
 import { AGENT, ALLOWED_ORIGINS, CLUSTER, COINGECKO_API_KEY, CRANK, INTERNAL_SECRET, IS_TEST, PROGRAM_ID, RECHECK_MIN_SECS, TELEGRAM_BOT_USERNAME } from "./env.js";
 
 export interface RadarSummary {
@@ -26,8 +30,10 @@ export interface RadarSummary {
 export interface ApiDeps {
   enqueue(pending: string, mode: "full" | "recheck"): boolean;
   isBusy(pending: string): boolean;
-  upsertFromChain(pending: string, sig?: string): Promise<{ found: boolean; isNew: boolean }>;
+  upsertFromChain(pending: string, sig?: string): Promise<{ found: boolean; isNew: boolean; foreign?: boolean }>;
   faucet(owner: PublicKey): Promise<{ ok: boolean; sig?: string }>;
+  /** what the agent knows about an address before anything is sent */
+  check?(o: CheckRequest): Promise<CheckResult>;
   /** names, decimals and USD prices of mints (the wallet shows tokens nobody hard-coded) */
   tokens?(mints: string[]): Promise<unknown[]>;
   status(): Record<string, unknown>;
@@ -73,7 +79,8 @@ export function createApp(deps: ApiDeps) {
 
   const body = async (c: any): Promise<Record<string, unknown>> => { try { return (await c.req.json()) ?? {}; } catch { return {}; } };
 
-  app.get("/health", (c) => c.json({ ok: true, cluster: CLUSTER, program: PROGRAM_ID.toBase58(), agent: AGENT?.publicKey.toBase58() ?? null, crank: CRANK?.publicKey.toBase58() ?? null, coingecko: !!COINGECKO_API_KEY, time: now(), ...deps.status() }));
+  // 503 when the loops do not work, so that a plain uptime monitor notices it too
+  app.get("/health", (c) => { const h = health(); return c.json({ ...h, cluster: CLUSTER, program: PROGRAM_ID.toBase58(), agent: AGENT?.publicKey.toBase58() ?? null, crank: CRANK?.publicKey.toBase58() ?? null, coingecko: !!COINGECKO_API_KEY, time: now(), ...deps.status() }, h.ok ? 200 : 503); });
 
   app.get("/flights", (c) => {
     const owner = c.req.query("owner");
@@ -137,10 +144,19 @@ export function createApp(deps: ApiDeps) {
     const f = flights.get(id);
     if (!f) return c.json({ ok: false, error: "not found" }, 404);
     if (b.owner !== f.owner) return c.json({ ok: false, error: "owner does not match this flight" }, 403);
-    const label = typeof b.label === "string" ? b.label.trim().slice(0, 40) : null;
-    const contact = b.contact == null || b.contact === "" ? null : b.contact;
-    if (contact !== null && !isPk(contact)) return c.json({ ok: false, error: "contact must be a Solana address" }, 400);
-    flights.setLabel(id, label || null, contact as string | null);
+    const label = typeof b.label === "string" ? cleanLabel(b.label) : "";
+    const contact = b.contact == null || b.contact === "" ? "" : b.contact;
+    if (contact !== "" && !isPk(contact)) return c.json({ ok: false, error: "contact must be a Solana address" }, 400);
+    if (contact === f.recipient) return c.json({ ok: false, error: "the known address must differ from the recipient" }, 400);
+    // the owner's address is public: only their signature shows that the request is theirs
+    const ts = Number(b.ts);
+    try {
+      verifyOwnerOnce(`details:${id}`, { owner: f.owner, ts, signature: b.signature, message: transferDetailsMessage({ owner: f.owner, pending: id, label, contact, ts }) });
+    } catch (e) { return c.json({ ok: false, error: (e as Error).message }, 403); }
+    const before = flights.raw(id)?.contact ?? null;
+    flights.setLabel(id, label || null, contact || null);
+    // the investigation starts right after the send, usually before this arrives: look again with the contact
+    if (contact && contact !== before && f.status === "in_air") flights.planEval(id, now());
     return c.json({ ok: true });
   });
 
@@ -150,13 +166,48 @@ export function createApp(deps: ApiDeps) {
     const sig = typeof b.sig === "string" ? b.sig.slice(0, 100) : undefined;
     for (let i = 0; i < 6; i++) {
       const r = await deps.upsertFromChain(b.pending, sig);
+      if (r.foreign) return c.json({ ok: false, error: "this Airlock account uses another agent" }, 409);
       if (r.found) return c.json({ ok: true, isNew: r.isNew });
       await sleep(700);
     }
     return c.json({ ok: false, error: "pending account not found on chain (yet)" }, 404);
   });
 
+  // protected addresses: the owner signs for each one, the address itself is always derived, never accepted
+  const laneDto = ({ address, recipient, kind, label, createdAt }: LaneRow) => ({ address, recipient, kind, label, createdAt });
+  app.get("/lanes", (c) => {
+    const owner = c.req.query("owner");
+    if (!isPk(owner)) return c.json({ error: "owner query parameter must be a Solana address" }, 400);
+    return c.json(lanes.byOwner(owner).map(laneDto));
+  });
+  app.post("/lanes", async (c) => {
+    const b = await body(c);
+    if (!isPk(b.owner) || !isPk(b.recipient)) return c.json({ ok: false, error: "owner and recipient must be Solana addresses" }, 400);
+    const { owner, recipient } = b, kind = b.kind === 1 ? 1 : 0, label = typeof b.label === "string" ? cleanLabel(b.label) : "", ts = Number(b.ts);
+    try { verifyOwnerOnce(`lane:${owner}`, { owner, ts, signature: b.signature, message: laneMessage({ owner, recipient, kind, label, ts }) }); } catch (e) { return c.json({ ok: false, error: (e as Error).message }, 403); }
+    try { return c.json({ ok: true, lane: laneDto(await addLane({ owner, recipient, kind, label: label || null })) }); } catch (e) { return c.json({ ok: false, error: (e as Error).message }, 409); }
+  });
+
   app.get("/radar", (c) => c.json(radarSummary()));
+
+  // Anyone may ask about any address (it is public data), but every new question spends our data quota.
+  const HOUR = 3_600_000;
+  const checksPerIp = new RateLimiter({ max: Number(process.env.CHECKS_PER_IP_HOUR || 30), windowMs: HOUR });
+  const checksOverall = new RateLimiter({ max: Number(process.env.CHECKS_TOTAL_HOUR || 200), windowMs: HOUR });
+  app.get("/check", async (c) => {
+    const recipient = c.req.query("recipient"), contact = c.req.query("contact") || null, kind = c.req.query("kind") === "1" ? 1 : 0;
+    if (!isPk(recipient) || (contact !== null && (!isPk(contact) || contact === recipient))) return c.json({ error: "recipient and contact must be different Solana addresses" }, 400);
+    if (!deps.check) return c.json({ error: "not available" }, 503);
+    const ask: CheckRequest = { recipient, kind, contact: kind === 0 ? contact : null };
+    if (!isChecked(ask)) {
+      let peer: string | undefined;
+      try { peer = c.req.header("cf-connecting-ip") ?? deps.peer?.(c); } catch { /* unknown peer (tests) */ }
+      const ip = clientIp(peer, c.req.header("x-forwarded-for"));
+      if (!checksPerIp.take(ip)) return c.json({ error: "too many checks, try again later" }, 429);
+      if (!checksOverall.take("all")) { checksPerIp.refund(ip); return c.json({ error: "too many checks, try again later" }, 429); }
+    }
+    return c.json(await deps.check(ask));
+  });
 
   app.get("/tokens", async (c) => {
     const mints = [...new Set((c.req.query("mints") ?? "").split(",").map((s) => s.trim()).filter(Boolean))];
@@ -178,6 +229,11 @@ export function createApp(deps: ApiDeps) {
   app.post("/telegram/link", async (c) => {
     const b = await body(c);
     if (!isPk(b.owner)) return c.json({ error: "owner must be a Solana address" }, 400);
+    // a claimed code moves the wallet's notifications to a new chat, so only its owner may ask for one
+    const ts = Number(b.ts);
+    try {
+      verifyOwnerOnce(`telegram:${b.owner}`, { owner: b.owner, ts, signature: b.signature, message: telegramLinkMessage({ owner: b.owner, ts }) });
+    } catch (e) { return c.json({ error: (e as Error).message }, 403); }
     const code = randomBytes(6).toString("base64url").replace(/[-_]/g, "x").slice(0, 8);
     telegram.createCode(b.owner, code);
     return c.json({ code, url: TELEGRAM_BOT_USERNAME ? `https://t.me/${TELEGRAM_BOT_USERNAME.replace(/^@/, "")}?start=${code}` : null });
@@ -227,7 +283,6 @@ export function createApp(deps: ApiDeps) {
 
   if (IS_TEST) {
     // the faucet spends the crank's SOL: limit per address, per client IP and overall (per hour, in memory)
-    const HOUR = 3_600_000;
     const stored = (name: string) => !deps.persistLimits ? undefined : ({
       get: (k: string): number[] => { try { return JSON.parse(kv.get(`rl:${name}:${k}`) ?? "[]"); } catch { return []; } },
       set: (k: string, v: number[]) => { kv.set(`rl:${name}:${k}`, JSON.stringify(v)); },

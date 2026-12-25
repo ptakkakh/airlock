@@ -19,7 +19,7 @@ export const TELEGRAM_BOT = process.env.NEXT_PUBLIC_TELEGRAM_BOT ?? "";
 
 /** Tokens shown even at a zero balance, in this order; any other SPL token appears once the wallet holds it. */
 const usdcOverride = process.env.NEXT_PUBLIC_USDC_MINT;
-export const TOKENS: TokenInfo[] = KNOWN_TOKENS[CLUSTER].map((t) => t.symbol === "USDC" && usdcOverride && !KNOWN_TOKENS[CLUSTER].some((k) => k.mint === usdcOverride)
+export const TOKENS: TokenInfo[] = KNOWN_TOKENS[CLUSTER].map((t, i, all) => t.symbol === "USDC" && i === all.findIndex((x) => x.symbol === "USDC") && usdcOverride && !KNOWN_TOKENS[CLUSTER].some((k) => k.mint === usdcOverride)
   ? { ...t, mint: usdcOverride } : t);
 /** What a new user sees first: the dollar coin (the faucet hands it out on test networks). */
 export const DEFAULT_MINT = (TOKENS.find((t) => t.symbol === "USDC") ?? TOKENS[0]!).mint;

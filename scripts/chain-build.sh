@@ -9,7 +9,7 @@ WORK="$HOME/airlock-chain"
 mkdir -p "$WORK"
 rsync -a --delete --exclude target --exclude .anchor "$REPO/chain/" "$WORK/"
 mkdir -p "$WORK/target/deploy"
-cp "$HOME/airlock-keys/program.json" "$WORK/target/deploy/airlock-keypair.json"
+cp "$HOME/airlock-keys/program-lanes.json" "$WORK/target/deploy/airlock-keypair.json"
 cd "$WORK"
 if [ "$FLAVOR" = "devnet" ]; then
   anchor build -- --features devnet

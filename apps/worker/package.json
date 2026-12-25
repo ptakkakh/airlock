@@ -9,7 +9,6 @@
     "start": "node --enable-source-maps dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
-    "h1": "tsc -p tsconfig.json && node dist/scripts/h1_test.js",
     "cf:deploy": "npx --yes wrangler@4 deploy",
     "cf:dev": "npx --yes wrangler@4 dev"
   },

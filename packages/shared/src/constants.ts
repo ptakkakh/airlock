@@ -1,4 +1,4 @@
-// Shared constants. Thresholds are the published starting values from SPEC §5.4.
+// Shared constants. Thresholds are published starting values.
 // They are NOT calibrated on labelled fraud data — the README says so.
 
 export type Cluster = "devnet" | "mainnet-beta" | "localnet";
@@ -94,7 +94,7 @@ export enum PaymentKind {
 
 export const DAY = 86_400;
 
-/** Gate thresholds (SPEC §5.4). */
+/** Gate thresholds. */
 export const T = {
   // Gate D
   canaryLagSecs: 120,
@@ -123,7 +123,7 @@ export const T = {
   r1MinSecsBetweenEvals: 10 * 60,
   // sweep pairing: an outflow counts as sweeping an inflow if it happens within this horizon
   sweepHorizonSecs: 6 * 3600,
-  // budgets (SPEC §5.2)
+  // budgets per investigation
   investigationMaxCgCalls: 20,
   investigationMaxRpcCalls: 40,
   investigationMaxMs: 60_000,

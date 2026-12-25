@@ -4,15 +4,15 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, sendAndConfirmTransaction, LAMPORTS_PER_SOL,
+  Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, sendAndConfirmTransaction, LAMPORTS_PER_SOL, SYSVAR_CLOCK_PUBKEY 
 } from "@solana/web3.js";
 import {
   vaultPda, ata, decodePending, decodeVault, ixInitVault, ixCreatePending, ixWindow, ixRefund, ixRelease,
-  ixOwnerOnly, ixCreateAtaIdempotent, ixTransferChecked, ixsWrapSol, AIRLOCK_ERRORS, TOKEN_PROGRAM_ID, NATIVE_MINT,
+  ixOwnerOnly, ixCreateAtaIdempotent, ixTransferChecked, ixsWrapSol, ixOpenLane, ixRescueLane, lanePda, AIRLOCK_ERRORS, TOKEN_PROGRAM_ID, NATIVE_MINT,
 } from "@airlock/shared";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:8899";
-const PROGRAM = new PublicKey("toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3");
+const PROGRAM = new PublicKey("CDttbzCPTTYtUZ5yZMoPinfKuTzUTodxmsbFUN9WwRmx");
 const TOKEN = new PublicKey(TOKEN_PROGRAM_ID);
 const conn = new Connection(RPC, "confirmed");
 const load = (n) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(new URL(`../../keys/${n}.json`, import.meta.url)))));
@@ -25,6 +25,15 @@ const crank = (() => { try { return load("crank"); } catch { return Keypair.gene
 const stranger = Keypair.generate();
 const EVID = new Uint8Array(32).fill(7);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** wait for the network's own clock: a busy local validator drifts minutes away from this computer's */
+async function untilChain(ts) {
+  for (let i = 0; i < 120; i++) {
+    const clock = await conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "processed");
+    if (Number(clock.data.readBigInt64LE(32)) > ts) return;
+    await sleep(500);
+  }
+  assert.fail("the network's clock did not get there within a minute");
+}
 
 async function airdrop(pk, sol = 5) {
   const sig = await conn.requestAirdrop(pk, sol * LAMPORTS_PER_SOL);
@@ -128,7 +137,7 @@ test("init_vault rejects floor > max", async () => {
 });
 
 test("happy path: create → shorten to floor → release to recipient", async () => {
-  const o = await makeOwner(2, 600);
+  const o = await makeOwner(12, 600);
   const p = await pendingOf(o, stranger.publicKey, 3);
   const acc = await readPending(p);
   assert.equal(acc.releaseTs, acc.maxTs);
@@ -144,7 +153,7 @@ test("happy path: create → shorten to floor → release to recipient", async (
   assert.equal((await readPending(p)).releaseTs, acc.floorTs);
   // extend beyond max → BadTs
   await expectErr(send([ixWindow(PROGRAM, "extend", { agent: agent.publicKey, vault: o.vault, pending: p, newTs: acc.maxTs + 1, evidenceHash: EVID })], [agent]), "BadTs");
-  await sleep(3500);
+  await untilChain(acc.floorTs);
   await release(o, p, stranger.publicKey);
   assert.equal(await bal(ata(stranger.publicKey, o.mint)), 3);
   assert.equal(await conn.getAccountInfo(p), null, "pending closed");
@@ -281,4 +290,114 @@ test("Token-2022 mints are refused", async () => {
   ix.keys[6] = { pubkey: ata22(pending), isSigner: false, isWritable: true };
   ix.keys[7] = { pubkey: TOKEN_2022, isSigner: false, isWritable: false };
   await expectErr(send([ix], [owner]), "UnsupportedToken");
+});
+
+// ---------------------------------------------------------------- lanes: permanent addresses paid from any wallet
+
+const sol = (from, to, lamports) => send([SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to, lamports })], [from]);
+const lam = (pk) => conn.getBalance(pk, "confirmed");
+const tokens = async (pk) => Number((await conn.getTokenAccountBalance(pk, "confirmed")).value.amount);
+const vaultOf = async (o) => decodeVault((await conn.getAccountInfo(o.vault)).data);
+/** a stranger pays the rent and opens the lane */
+async function openLane(o, recipient, mint, { kind = 0, payer: by = stranger, withTokenAccount, tamper } = {}) {
+  const { ix, pending } = ixOpenLane(PROGRAM, { payer: by.publicKey, vault: o.vault, recipient, kind, mint, laneNonce: (await vaultOf(o)).laneNonce, withTokenAccount });
+  tamper?.(ix);
+  if ((await lam(by.publicKey)) < 1e8) await airdrop(by.publicKey);
+  await send([ix], [by]);
+  return pending;
+}
+const closing = (p) => ({ fromLane: p.fromLane, rentTo: p.rentTo });
+
+test("lane: SOL sent from any wallet becomes a held send and arrives in full; the rent goes back to who lent it", async () => {
+  const o = await makeOwner(1, 4), recipient = Keypair.generate().publicKey, lane = lanePda(PROGRAM, o.vault, recipient);
+  const other = Keypair.generate(); await airdrop(other.publicKey);
+  await sol(other, lane, 123_456_789);
+  if ((await lam(stranger.publicKey)) < 1e8) await airdrop(stranger.publicKey);
+  const before = await lam(stranger.publicKey);
+  const pending = await openLane(o, recipient, WSOL);
+  const p = await readPending(pending);
+  assert.ok(p.recipientOwner.equals(recipient)); assert.ok(p.owner.equals(o.owner.publicKey)); assert.ok(p.rentTo.equals(stranger.publicKey));
+  assert.equal(p.fromLane, true); assert.equal(p.amount, 123_456_789n); assert.equal(p.releaseTs, p.maxTs); assert.equal(p.nonce, 2n ** 48n);
+  assert.equal(await lam(lane), 0);
+  await expectErr(send([ixRelease(PROGRAM, { cranker: crank.publicKey, vault: o.vault, owner: o.owner.publicKey, pending, recipient, mint: WSOL, ...closing(p) })], [crank]), "TooEarly");
+  await sleep(6000);
+  // the rent cannot be sent to somebody else
+  await expectErr(send([ixRelease(PROGRAM, { cranker: crank.publicKey, vault: o.vault, owner: o.owner.publicKey, pending, recipient, mint: WSOL, rentTo: crank.publicKey })], [crank]), "Unauthorized");
+  await send([ixRelease(PROGRAM, { cranker: crank.publicKey, vault: o.vault, owner: o.owner.publicKey, pending, recipient, mint: WSOL, ...closing(p) })], [crank]);
+  assert.equal(await lam(recipient), 123_456_789);
+  assert.equal(before - (await lam(stranger.publicKey)), 5000, "only the network fee");
+});
+
+test("lane: a return goes straight to the owner's wallet, whoever triggers it", async () => {
+  const o = await makeOwner(1, 60), recipient = Keypair.generate().publicKey, lane = lanePda(PROGRAM, o.vault, recipient);
+  for (const [by, evidenceHash] of [[agent, EVID], [guard, undefined]]) {
+    await sol(o.owner, lane, 50_000_000);
+    const pending = await openLane(o, recipient, WSOL), p = await readPending(pending), before = await lam(o.owner.publicKey);
+    const ix = (x = {}) => ixRefund(PROGRAM, { signer: by.publicKey, vault: o.vault, owner: o.owner.publicKey, pending, mint: WSOL, evidenceHash, ...closing(p), ...x });
+    const evil = ix(); evil.keys[6].pubkey = stranger.publicKey;
+    await expectErr(send([evil], [by]), "BadRefundAccount");
+    await expectErr(send([ixCreateAtaIdempotent(by.publicKey, o.vault, WSOL), ix({ fromLane: false })], [by]), "BadRefundAccount");
+    await send([ix()], [by]);
+    assert.equal((await lam(o.owner.publicKey)) - before, 50_000_000);
+  }
+  // tokens: back to the owner's token account
+  const from = ata(o.owner.publicKey, o.mint);
+  await send([ixCreateAtaIdempotent(payer.publicKey, o.owner.publicKey, o.mint), ixMintTo(o.mint, from, payer.publicKey, 30e6)], [payer]);
+  const had = await tokens(from);
+  await send([ixCreateAtaIdempotent(o.owner.publicKey, lane, o.mint), ixTransferChecked({ source: from, mint: o.mint, dest: ata(lane, o.mint), owner: o.owner.publicKey, amount: 30_000_000n, decimals: 6 })], [o.owner]);
+  const pending = await openLane(o, recipient, o.mint), p = await readPending(pending);
+  assert.equal(p.amount, 30_000_000n);
+  await send([ixRefund(PROGRAM, { signer: o.owner.publicKey, vault: o.vault, owner: o.owner.publicKey, pending, mint: o.mint, ...closing(p) })], [o.owner]);
+  assert.equal(await tokens(from), had);
+});
+
+test("lane: nobody can point it at another recipient, and an empty one opens nothing", async () => {
+  const o = await makeOwner(1, 60), recipient = Keypair.generate().publicKey, thief = Keypair.generate().publicKey, lane = lanePda(PROGRAM, o.vault, recipient);
+  await expectErr(openLane(o, recipient, WSOL), "ZeroAmount");
+  await sol(o.owner, lane, 20_000_000);
+  const SEEDS = "0x7d6"; // Anchor ConstraintSeeds
+  await expectErr(openLane(o, recipient, WSOL, { tamper: (ix) => { ix.keys[3].pubkey = thief; } }), SEEDS);
+  await expectErr(openLane(o, recipient, WSOL, { tamper: (ix) => { ix.data[8] = 1; } }), SEEDS); // person → business would switch the agent's return off
+  const attacker = await makeOwner(1, 60);
+  await expectErr(openLane(attacker, recipient, WSOL, { tamper: (ix) => { ix.keys[4].pubkey = lane; } }), SEEDS);
+  await expectErr(openLane(o, o.owner.publicKey, WSOL), "BadRecipient");
+  assert.equal(await lam(lane), 20_000_000);
+  const biz = lanePda(PROGRAM, o.vault, recipient, 1);
+  await sol(o.owner, biz, 20_000_000);
+  const pending = await openLane(o, recipient, WSOL, { kind: 1 }), p = await readPending(pending);
+  assert.equal(p.kind, 1);
+  await expectErr(send([ixRefund(PROGRAM, { signer: agent.publicKey, vault: o.vault, owner: o.owner.publicKey, pending, mint: WSOL, evidenceHash: EVID, ...closing(p) })], [agent]), "NotAPerson");
+});
+
+test("lane: sends from lanes and sends signed by the owner do not disturb each other", async () => {
+  const o = await makeOwner(1, 60), recipient = Keypair.generate().publicKey, lane = lanePda(PROGRAM, o.vault, recipient);
+  const nonces = [];
+  for (let i = 0; i < 2; i++) {
+    await sol(o.owner, lane, 10_000_000);
+    const mine = await vaultOf(o); // the owner's wallet shows a transaction prepared now…
+    nonces.push((await readPending(await openLane(o, recipient, WSOL))).nonce);
+    const { ix } = ixCreatePending(PROGRAM, { owner: o.owner.publicKey, mint: o.mint, recipient: stranger.publicKey, amount: 1_000_000n, kind: 0, nonce: mine.nextNonce });
+    await send([ix], [o.owner]); // …and it still works after a lane was opened
+  }
+  assert.deepEqual(nonces, [2n ** 48n, 2n ** 48n + 1n]);
+  assert.equal((await vaultOf(o)).nextNonce, 2n);
+});
+
+test("lane: wSOL counts as SOL, and the owner can take back a token Airlock does not send", async () => {
+  const o = await makeOwner(1, 60), recipient = Keypair.generate().publicKey, lane = lanePda(PROGRAM, o.vault, recipient);
+  await send([...ixsWrapSol(o.owner.publicKey, lane, 7_000_000n), SystemProgram.transfer({ fromPubkey: o.owner.publicKey, toPubkey: lane, lamports: 5_000_000 })], [o.owner]);
+  assert.equal((await readPending(await openLane(o, recipient, WSOL, { withTokenAccount: true }))).amount, 12_000_000n);
+
+  const mint = await newMint(payer, 6, TOKEN_2022), ATA = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+  const mk = (owner) => new TransactionInstruction({ programId: ATA, data: Buffer.from([1]), keys: [
+    { pubkey: payer.publicKey, isSigner: true, isWritable: true }, { pubkey: ata(owner, mint, TOKEN_2022), isSigner: false, isWritable: true }, { pubkey: owner, isSigner: false, isWritable: false },
+    { pubkey: mint, isSigner: false, isWritable: false }, { pubkey: SystemProgram.programId, isSigner: false, isWritable: false }, { pubkey: TOKEN_2022, isSigner: false, isWritable: false }] });
+  const mintTo = ixMintTo(mint, ata(lane, mint, TOKEN_2022), payer.publicKey, 9e6); mintTo.programId = TOKEN_2022;
+  await send([mk(lane), mk(o.owner.publicKey), mintTo], [payer]);
+  await assert.rejects(openLane(o, recipient, mint));
+  const rescue = ixRescueLane(PROGRAM, { owner: o.owner.publicKey, recipient, kind: 0, mint, tokenProgram: TOKEN_2022 });
+  const theft = ixRescueLane(PROGRAM, { owner: o.owner.publicKey, recipient, kind: 0, mint, tokenProgram: TOKEN_2022 }); theft.keys[0].pubkey = stranger.publicKey;
+  await assert.rejects(send([theft], [stranger]));
+  await send([rescue], [o.owner]);
+  assert.equal(await tokens(ata(o.owner.publicKey, mint, TOKEN_2022)), 9e6);
 });

@@ -1,4 +1,4 @@
-// Deterministic gates D (data completeness), S (shorten), HALF and R1 (auto-refund). SPEC §5.4.
+// Deterministic gates D (data completeness), S (shorten), HALF and R1 (auto-refund).
 // Every condition that is not met OR could not be computed is false. The LLM cannot bypass these.
 
 import { DAY, T } from "./constants.js";
@@ -10,9 +10,9 @@ const c = (id: string, label: string, pass: boolean, metricIds: string[] = []): 
 export function gateD(obs: Observation): Condition[] {
   const balFresh = obs.balancesUpdatedAt !== null && obs.now - obs.balancesUpdatedAt < T.balancesMaxAgeSecs;
   return [
-    c("D1", "All CoinGecko calls returned 200", obs.completeness.allCallsOk),
+    c("D1", "All history calls returned 200", obs.completeness.allCallsOk),
     c("D2", "Pagination finished within budget", obs.completeness.paginationComplete && !obs.completeness.budgetExceeded),
-    c("D3", "CoinGecko is not behind RPC (freshness canary)", !obs.completeness.canaryMissingInCg),
+    c("D3", "History is not behind the chain (freshness canary)", !obs.completeness.canaryMissingInCg),
     c("D4", "Balances refreshed < 15 min ago", balFresh, ["balance_usd"]),
   ];
 }
@@ -38,7 +38,7 @@ export function gateS(obs: Observation, m: ComputedMetrics, dPass: boolean): Con
   return [
     c("S1", "Complete data and not a withdrawal to yourself", dPass && !obs.isSelf),
     c("S2", "Address active for at least 90 days", agePass, ["cg_age_days", "rpc_age_floor_days"]),
-    c("S3", "Ordinary behaviour in CoinGecko data", ordinary, ["outflows_non_hub", "returning_payers", "active_days", "balance_usd"]),
+    c("S3", "Ordinary behaviour in the wallet history", ordinary, ["outflows_non_hub", "returning_payers", "active_days", "balance_usd"]),
     c("S4", "Few first-time senders in 7 days and no sweeping", m.newSenders7d.length < T.newSenders7dMax && noSweep, ["new_senders_7d", "sweep_median_secs_7d", "balance_usd"]),
     c("S5", "Continuity with the known contact address", obs.contact === null || obs.contact.linked, obs.contact ? ["contact_linked"] : []),
     c("S6", "No sudden change of rhythm on an old address", !m.h7, ["h7_rhythm_change"]),
@@ -58,7 +58,7 @@ export function gateR1(obs: Observation, m: ComputedMetrics, dPass: boolean): Co
   const hubIds = targets.flatMap((t) => [`hub:${t}:value_usd`, `hub:${t}:senders_7d`, `hub:${t}:held_ratio`, `hub:${t}:young_feeders`]);
   return [
     c("R1.1", "Complete data, sent to a person, window still open", dPass && !obs.isSelf && obs.now < obs.releaseTs && obs.kind === 0),
-    c("R1.2", "Address younger than 14 days (CoinGecko and RPC)",
+    c("R1.2", "Address younger than 14 days (history and RPC)",
       obs.cgAgeDays !== null && obs.cgAgeDays < T.r1MaxAgeDays && obs.rpcAgeFloorDays !== null && obs.rpcAgeFloorDays < T.r1MaxAgeDays,
       ["cg_age_days", "rpc_age_floor_days"]),
     c("R1.3", "≥5 different people paid in 24 h, ≥80% for the first time",
@@ -76,7 +76,10 @@ export function gateR1(obs: Observation, m: ComputedMetrics, dPass: boolean): Co
 
 export function classify(obs: Observation, m: ComputedMetrics, r1Core: boolean): Hypothesis {
   if (obs.contact && obs.contact.alive && !obs.contact.linked && obs.transfers.length === 0) return "H8_not_this_contact";
-  if (obs.transfers.length === 0) return "H4_fresh_quiet";
+  // no transfers seen only means "no history" when the data was complete; otherwise we simply do not know
+  const got = obs.completeness;
+  const complete = got.allCallsOk && got.paginationComplete && !got.budgetExceeded && !got.canaryMissingInCg;
+  if (obs.transfers.length === 0) return complete ? "H4_fresh_quiet" : "unknown";
   if (r1Core) return "H6_aggregating_mule";
   if (m.h7) return "H7_old_address_new_rhythm";
   const exch = obs.hubs.some((h) => isExchangeSized(h) === true);

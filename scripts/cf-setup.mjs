@@ -18,7 +18,7 @@ for (const l of readFileSync(envFile, "utf8").split(/\r?\n/)) {
   if (m && !l.trim().startsWith("#")) env[m[1]] = m[2].replace(/^["']|["']$/g, "");
 }
 
-const SECRET_NAMES = ["COINGECKO_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "RPC_URL", "DATA_RPC_URL", "INTERNAL_SECRET", "SETTINGS_SECRET"];
+const SECRET_NAMES = ["COINGECKO_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "RPC_URL", "DATA_RPC_URL", "INTERNAL_SECRET", "SETTINGS_SECRET", "HEARTBEAT_URL"];
 
 function collect() {
   const out = {};

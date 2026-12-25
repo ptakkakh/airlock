@@ -4,6 +4,11 @@ import type { Lang } from "@airlock/shared/copy";
 // Existing evidence files contain the original English condition, not its ID.
 // Localize the presentation only. The signed evidence and its hash stay intact.
 const conditions = new Map<string, string>([
+  ["All history calls returned 200","Wszystkie zapytania o historię zakończyły się kodem 200"],
+  ["History is not behind the chain (freshness canary)","Historia jest tak aktualna jak sama sieć"],
+  ["Ordinary behaviour in the wallet history","Historia portfela wskazuje na typową aktywność"],
+  ["Address younger than 14 days (history and RPC)","Adres ma mniej niż 14 dni według historii i RPC"],
+  // sentences on cards made while CoinGecko was the only source
   ["All CoinGecko calls returned 200","Wszystkie zapytania do CoinGecko zakończyły się kodem 200"],
   ["Pagination finished within budget","Pobrano wszystkie strony w ramach limitu zapytań"],
   ["CoinGecko is not behind RPC (freshness canary)","Dane CoinGecko są co najmniej tak aktualne jak dane RPC"],
@@ -32,7 +37,7 @@ export function conditionText(text: string, lang: Lang) {
   if (!detail) return translated;
   const localized = detail.replaceAll("n/a", "brak danych")
     .replaceAll("returning payers", "powracających nadawców")
-    .replaceAll("active days", "dni aktywności").replaceAll("balance", "saldo")
+    .replaceAll("active days", "dni aktywności").replaceAll("history ", "historia ").replaceAll("balance", "saldo")
     .replaceAll("first-time senders in 7 d", "nowych nadawców w ciągu 7 dni")
     .replaceAll("median sweep", "mediana czasu do wypłaty").replaceAll("median ", "mediana ")
     .replaceAll("payers", "nadawców").replaceAll("first-time", "po raz pierwszy")
@@ -65,8 +70,12 @@ const tools: Record<string, string> = {
   recent: "Przelewy z ostatnich 7 dni", inflow24: "Wpłaty z ostatniej doby", outflow24: "Wypłaty z ostatniej doby",
   history: "Historia przelewów", age_probe: "Wiek portfela", balances: "Salda portfela",
   trades: "Transakcje z ostatniej doby", hub: "Adres docelowy", hub_feeders: "Wiek adresów zasilających",
-  contact_check: "Powiązanie ze znanym kontaktem", rpc_age: "Wiek adresu według RPC", fresh_canary: "Aktualność danych CoinGecko",
+  contact_check: "Powiązanie ze znanym kontaktem", rpc_age: "Wiek adresu według RPC", fresh_canary: "Aktualność danych",
 };
+
+/** The agent writes raw figures ("balance $0.945477162552407"); show at most two decimals. */
+export const tidyNumbers = (text: string) => text.replace(/(\d+)([.,])(\d{3,})/g, (_, i: string, sep: string, d: string) =>
+  String(Number(Number(`${i}.${d}`).toFixed(2))).replace(".", sep));
 
 export function radioText(line: RadioLine, lang: Lang) {
   // lines stored before the rename still say "flight"
@@ -84,17 +93,21 @@ export function radioText(line: RadioLine, lang: Lang) {
     return count ? action + " — liczba wyników: " + count : action;
   }
   if (kind === "tx") {
-    const action = { memo: "Zapisano dowód na Solanie", refund: "Środki wróciły do Airlock", shorten: "Skrócono czas ochrony", extend: "Wydłużono czas ochrony" }[String(meta?.action)];
+    const action = { memo: "Zapisano dowód na Solanie", refund: /wallet/.test(text) ? "Środki wróciły do Twojego portfela" : "Środki wróciły do Airlock", shorten: "Skrócono czas ochrony", extend: "Wydłużono czas ochrony" }[String(meta?.action)];
     return [action ?? "Zapisano transakcję", text.match(/\d\d:\d\d:\d\d UTC/)?.[0], String(meta?.sig ?? "").slice(0,8)].filter(Boolean).join(" · ");
   }
   if (kind === "error") {
     if (/no longer (in the air|on the way)/i.test(text)) return "Przelew nie jest już w drodze.";
+    if (/^Release failed/.test(text)) return "Nie udało się doręczyć przelewu. Kolejna próba nastąpi automatycznie.";
+    if (/uses another agent/.test(text)) return "To konto Airlock ma innego agenta.";
     if (/off-chain only/.test(text)) return "Decyzję zapisano tylko poza siecią Solana. Sprawdź klucz agenta.";
     if (/fixed plan/.test(text)) return "Agent kontynuuje sprawdzanie według stałego planu.";
     if (/Transaction failed/.test(text)) return "Transakcja agenta nie powiodła się.";
     if (/evidence file/.test(text)) return "Nie udało się zapisać dowodów.";
     return "Nie udało się ukończyć sprawdzenia.";
   }
+  if (/still on the way/.test(text)) return "Przelew nadal jest w drodze: pieniądze nie opuściły jeszcze Airlock.";
+  if (/^The account of this transfer is closed/.test(text)) return "Konto przelewu jest zamknięte. Szukam transakcji, która je zamknęła.";
   if (text.startsWith("No transaction:")) return "Agent nie wysłał transakcji.";
   if (/^Re-check/.test(text)) return "Ponowne sprawdzenie odbiorcy.";
   if (/^Investigat/.test(text)) return "Rozpoczęto sprawdzanie portfela odbiorcy.";
@@ -122,10 +135,11 @@ export function txText(line: RadioLine, lang: Lang, clock: (ts: number) => strin
     if (d.getTime() < line.ts * 1000 - 12 * 3600e3) d.setUTCDate(d.getUTCDate() + 1);
     when = clock(Math.floor(d.getTime() / 1000));
   }
+  const home = /sender's wallet/.test(text); // paid through a protected address
   switch (action) {
     case "release": return pl ? "Doręczono odbiorcy" : "Delivered to the recipient";
-    case "cancel": return pl ? "Cofnięty przez nadawcę, pieniądze w Airlock" : "Cancelled by the sender, money back in Airlock";
-    case "refund": return pl ? "Agent zwrócił pieniądze do Airlock" : "The agent returned the money to Airlock";
+    case "cancel": return home ? (pl ? "Cofnięty przez nadawcę, pieniądze w portfelu" : "Cancelled by the sender, money back in the wallet") : pl ? "Cofnięty przez nadawcę, pieniądze w Airlock" : "Cancelled by the sender, money back in Airlock";
+    case "refund": return home ? (pl ? "Agent odesłał pieniądze do portfela" : "The agent sent the money back to the wallet") : pl ? "Agent zwrócił pieniądze do Airlock" : "The agent returned the money to Airlock";
     case "shorten": return pl ? `Agent skrócił czas ochrony${when ? `: dotrze o ${when}` : ""}` : `The agent shortened the wait${when ? `: arrives at ${when}` : ""}`;
     case "extend": return pl ? `Agent wydłużył czas ochrony${when ? `: dotrze o ${when}` : ""}` : `The agent extended the wait${when ? `: arrives at ${when}` : ""}`;
     case "memo": return pl ? "Agent zapisał dowód decyzji" : "The agent saved proof of its decision";

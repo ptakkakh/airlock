@@ -2,7 +2,7 @@
 <defs><marker id="open" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M1 1 11 6 1 11" fill="none" stroke="#52698b" stroke-width="1.6"/></marker></defs>
 <rect width="1400" height="910" rx="22" fill="#fff"/>
 <rect x="250" y="40" width="900" height="840" rx="14" fill="none" stroke="#071f50" stroke-width="2"/>
-<text x="272" y="72" font-size="18" font-weight="700" fill="#071f50">Airlock · Solana devnet</text>
+<text x="272" y="72" font-size="18" font-weight="700" fill="#071f50">Airlock</text>
 <line x1="140" y1="432" x2="348.0" y2="138.0" stroke="#071f50" stroke-width="1.6"/>
 <line x1="140" y1="432" x2="348.0" y2="226.0" stroke="#071f50" stroke-width="1.6"/>
 <line x1="140" y1="432" x2="348.0" y2="314.0" stroke="#071f50" stroke-width="1.6"/>
@@ -48,7 +48,7 @@
 <ellipse cx="930" cy="786" rx="122" ry="29" fill="#f2f7ff" stroke="#093fca" stroke-width="2"/><text x="930" y="792" text-anchor="middle" font-size="16.5" font-weight="600" fill="#071f50">See transfer status</text>
 <g stroke="#071f50" stroke-width="2.4" fill="none" stroke-linecap="round"><circle cx="110" cy="398" r="14" fill="#fff"/><path d="M110 412V452M86 426H134M110 452L92 484M110 452L128 484"/></g><text x="110" y="512" text-anchor="middle" font-size="19" font-weight="600" fill="#071f50">Sender</text>
 <g stroke="#071f50" stroke-width="2.4" fill="none" stroke-linecap="round"><circle cx="110" cy="768" r="14" fill="#fff"/><path d="M110 782V822M86 796H134M110 822L92 854M110 822L128 854"/></g><text x="110" y="882" text-anchor="middle" font-size="19" font-weight="600" fill="#071f50">Telegram</text>
-<g stroke="#071f50" stroke-width="2.4" fill="none" stroke-linecap="round"><circle cx="1300" cy="82" r="14" fill="#fff"/><path d="M1300 96V136M1276 110H1324M1300 136L1282 168M1300 136L1318 168"/></g><text x="1300" y="196" text-anchor="middle" font-size="19" font-weight="600" fill="#071f50">CoinGecko API</text>
+<g stroke="#071f50" stroke-width="2.4" fill="none" stroke-linecap="round"><circle cx="1300" cy="82" r="14" fill="#fff"/><path d="M1300 96V136M1276 110H1324M1300 136L1282 168M1300 136L1318 168"/></g><text x="1300" y="196" text-anchor="middle" font-size="19" font-weight="600" fill="#071f50">Wallet data</text>
 <g stroke="#071f50" stroke-width="2.4" fill="none" stroke-linecap="round"><circle cx="1300" cy="362" r="14" fill="#fff"/><path d="M1300 376V416M1276 390H1324M1300 416L1282 448M1300 416L1318 448"/></g><text x="1300" y="476" text-anchor="middle" font-size="19" font-weight="600" fill="#071f50">AI agent</text>
 <g stroke="#071f50" stroke-width="2.4" fill="none" stroke-linecap="round"><circle cx="1300" cy="592" r="14" fill="#fff"/><path d="M1300 606V646M1276 620H1324M1300 646L1282 678M1300 646L1318 678"/></g><text x="1300" y="706" text-anchor="middle" font-size="19" font-weight="600" fill="#071f50">Crank (timer)</text>
 <g stroke="#071f50" stroke-width="2.4" fill="none" stroke-linecap="round"><circle cx="1300" cy="742" r="14" fill="#fff"/><path d="M1300 756V796M1276 770H1324M1300 796L1282 828M1300 796L1318 828"/></g><text x="1300" y="856" text-anchor="middle" font-size="19" font-weight="600" fill="#071f50">Recipient</text>

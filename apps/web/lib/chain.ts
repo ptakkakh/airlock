@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey, Transaction, type ParsedAccountData, type ParsedInstruction, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, Transaction, type ParsedAccountData, type ParsedInstruction, type TransactionInstruction } from "@solana/web3.js";
 import {
-  ata, decodePending, decodeVault, fromUnits, isNativeMint, ixCreateAtaIdempotent, ixCreatePending, ixInitVault, ixOwnerOnly, ixRefund,
-  ixsWrapSol, ixTransferChecked, tokenInfo, toHex, toUnits, vaultPda, AIRLOCK_ERRORS, NATIVE_MINT, PENDING_SIZE, TOKEN_PROGRAM_ID,
+  ata, decodePending, decodeVault, fromUnits, isNativeMint, ixCreateAtaIdempotent, ixCreatePending, ixInitVault, ixOpenLane, ixOwnerOnly, ixRefund,
+  ixsWrapSol, ixTransferChecked, lanePda, tokenInfo, toHex, toUnits, vaultPda, AIRLOCK_ERRORS, NATIVE_MINT, PENDING_FILTER, TOKEN_PROGRAM_ID,
   type FlightDto, type PendingAccount, type TokenInfo, type VaultAccount,
 } from "@airlock/shared";
 import { CLUSTER, DEFAULT_MINT, PROGRAM_ID, TOKENS } from "./config";
@@ -33,7 +33,7 @@ export function explainError(e: unknown): Key {
   if (/blockhash not found|block height exceeded|has expired/i.test(s)) return "expired";
   if (/Wallet not connected/i.test(s)) return "walletMissing";
   if (/No hangar yet/i.test(s)) return "noVault";
-  if (/insufficient (lamports|SOL)|insufficient funds for (fee|rent)/i.test(s)) return "insufficientSol";
+  if (/insufficient (lamports|SOL)|insufficient funds for (fee|rent)|may not be used to pay transaction fees|no record of a prior credit/i.test(s)) return "insufficientSol";
   if (/insufficient funds/i.test(s)) return "InsufficientFunds";
   if (/429|rate limit|too many requests/i.test(s)) return "tooMany";
   if (/failed to fetch|network error|timeout|service unavailable/i.test(s)) return "rpcUnavailable";
@@ -100,7 +100,7 @@ export function flightFromPending(pending: string, p: PendingAccount): FlightDto
   return {
     pending, vault: p.vault.toBase58(), owner: p.owner.toBase58(), recipient: p.recipientOwner.toBase58(),
     mint: p.mint.toBase58(), symbol: t.symbol, decimals: t.decimals, amount: fromUnits(p.amount, t.decimals), nonce: Number(p.nonce),
-    createdTs: p.createdTs, floorTs: p.floorTs, maxTs: p.maxTs, releaseTs: p.releaseTs, isSelf: p.isSelf, kind: p.kind, status: "in_air",
+    createdTs: p.createdTs, floorTs: p.floorTs, maxTs: p.maxTs, releaseTs: p.releaseTs, isSelf: p.isSelf, kind: p.kind, fromLane: p.fromLane, status: "in_air",
     decision: null, evidenceHash: p.evidenceHash.some((b) => b) ? toHex(p.evidenceHash) : null,
     card: null, label: null, lastTx: null, updatedAt: p.createdTs,
   };
@@ -283,7 +283,7 @@ function toAssets(lamports: number, inWallet: Map<string, number>, inVault: Map<
 async function chainFlights(conn: ReturnType<typeof useConnection>["connection"], owner: PublicKey): Promise<FlightDto[]> {
   const accs = await conn.getProgramAccounts(PROGRAM_ID, {
     commitment: "confirmed",
-    filters: [{ dataSize: PENDING_SIZE }, { memcmp: { offset: 8 + 32, bytes: owner.toBase58() } }],
+    filters: [PENDING_FILTER, { memcmp: { offset: 8 + 32, bytes: owner.toBase58() } }],
   });
   const pendings = accs.map(({ pubkey, account }) => ({ pending: pubkey.toBase58(), p: decodePending(account.data) }));
   await learnMints(conn, pendings.map(({ p }) => p.mint.toBase58()));
@@ -382,8 +382,10 @@ export function useAirlockActions() {
       // token accounts of the vault are made by the first send of each token
       return send([ixInitVault(PROGRAM_ID, owner, { floorSecs, maxSecs, agent: AGENT_PUBKEY, guard: GUARD_PUBKEY })]);
     },
-    /** One signature: top up the vault from the wallet (only what the vault lacks), then start the held transfer.
-     *  Both run in one transaction, so either the money is held or nothing moved.
+    /** One signature: move the money out of the wallet and start the held transfer, in one transaction, so either
+     *  the money is held or nothing moved. A cancelled transfer goes straight back to the wallet: the money enters
+     *  through the recipient's lane (see open_lane), which the program always returns to the owner's wallet.
+     *  Only a send that needs money lying in Airlock, or an older program, goes through the vault.
      *  `amount` is the typed decimal string, converted exactly (no float rounding of e.g. 0.1 SOL). */
     async takeOff(recipient: PublicKey, amount: string, kind: 0 | 1, token: TokenInfo) {
       const owner = need();
@@ -391,13 +393,28 @@ export function useAirlockActions() {
       const native = isNativeMint(mint);
       const vaultAddress = vaultPda(PROGRAM_ID, owner);
       const vaultAta = ata(vaultAddress, mint);
-      const [info, inVault] = await Promise.all([
+      const units = toUnits(amount, token.decimals), toSelf = recipient.equals(owner);
+      const held = (a: PublicKey) => connection.getTokenAccountBalance(a, "confirmed").then((r) => BigInt(r.value.amount)).catch(() => 0n);
+      const [info, inVault, inWallet] = await Promise.all([
         connection.getAccountInfo(vaultAddress, "confirmed"),
-        connection.getTokenAccountBalance(vaultAta, "confirmed").then((r) => BigInt(r.value.amount)).catch(() => 0n),
+        held(vaultAta),
+        native ? connection.getBalance(owner, "confirmed").then((l) => BigInt(l) - toUnits(String(SOL_RESERVE), 9)) : held(ata(owner, mint)),
       ]);
       if (!info) throw new Error("No hangar yet");
       const v = decodeVault(info.data);
-      const units = toUnits(amount, token.decimals);
+      if (v.laneNonce !== null && !toSelf && units <= inWallet) {
+        const lane = lanePda(PROGRAM_ID, vaultAddress, recipient, kind);
+        const { ix, pending } = ixOpenLane(PROGRAM_ID, { payer: owner, vault: vaultAddress, recipient, kind, mint, laneNonce: v.laneNonce });
+        const sig = await send([
+          ...(native ? [SystemProgram.transfer({ fromPubkey: owner, toPubkey: lane, lamports: units })] : [
+            ixCreateAtaIdempotent(owner, lane, mint),
+            ixTransferChecked({ source: ata(owner, mint), mint, dest: ata(lane, mint), owner, amount: units, decimals: token.decimals }),
+            ixCreateAtaIdempotent(owner, recipient, mint),
+          ]),
+          ix,
+        ]);
+        return { sig, pending: pending.toBase58() };
+      }
       const topUp = units > inVault ? units - inVault : 0n;
       const { ix, pending } = ixCreatePending(PROGRAM_ID, { owner, mint, recipient, amount: units, kind, nonce: v.nextNonce });
       const sig = await send([
@@ -416,7 +433,15 @@ export function useAirlockActions() {
     },
     async turnBack(f: FlightDto) {
       const owner = need();
-      return send([ixRefund(PROGRAM_ID, { signer: owner, vault: new PublicKey(f.vault), owner, pending: new PublicKey(f.pending), mint: new PublicKey(f.mint) })]);
+      const pending = new PublicKey(f.pending), mint = new PublicKey(f.mint);
+      // where the money and the rent go back to is written in the transfer's own account
+      const info = await connection.getAccountInfo(pending, "confirmed");
+      if (!info) throw new Error("WindowClosed"); // already delivered or returned
+      const { fromLane, rentTo } = decodePending(info.data);
+      return send([
+        ...(fromLane && !isNativeMint(mint) ? [ixCreateAtaIdempotent(owner, owner, mint)] : []),
+        ixRefund(PROGRAM_ID, { signer: owner, vault: new PublicKey(f.vault), owner, pending, mint, fromLane, rentTo }),
+      ]);
     },
     async revokeAgent() {
       return send([ixOwnerOnly(PROGRAM_ID, "revokeAgent", need())]);

@@ -49,7 +49,7 @@ jobs:
             section "New" "feat"
             section "Fixes" "fix|perf"
             if [ "$deps" -gt 0 ]; then printf '%s dependency updates.\n\n' "$deps"; fi
-            printf '### Try it\n[Open Airlock](%s) to connect a test wallet. The hosted page has no public worker attached; run the [local stack](https://github.com/%s/blob/%s/README.md#run-it-locally) for the faucet, live decisions and settlement. Devnet only.\n\n' "$SITE" "$REPO" "$TAG"
+            printf '### Try it\n[Open Airlock](%s) to send test money on Solana devnet, or [run it locally](https://github.com/%s/blob/%s/README.md#run-it-locally). Devnet only, not audited.\n\n' "$SITE" "$REPO" "$TAG"
             printf '### Check the evidence\nThe attached archive holds every recorded decision and a standalone verifier: extract it and run `node scripts/verify-evidence.mjs`.\n\n'
             if [ -n "$prev" ]; then printf '[All changes since %s](https://github.com/%s/compare/%s...%s)\n' "$prev" "$REPO" "$prev" "$TAG"; fi
           } > notes.md

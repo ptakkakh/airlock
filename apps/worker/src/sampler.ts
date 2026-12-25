@@ -1,13 +1,13 @@
-// Read-only sampler (SPEC §5.6): pick recent real mainnet USDC recipients, run the same investigation and gates
+// Read-only sampler: pick recent real mainnet USDC recipients, run the same investigation and gates
 // WITHOUT signing anything, store decision + hypothesis in the `sampler` table (served by GET /radar).
 // Off unless SAMPLER=1 and a CoinGecko key exists (saves credits).
 
 import { type ParsedTransactionWithMeta } from "@solana/web3.js";
-import { DAY, evaluate } from "@airlock/shared";
+import { assess } from "./check.js";
 import { db, now } from "./db.js";
-import { COINGECKO_API_KEY, MAINNET_USDC, SAMPLER_ENABLED, SAMPLER_EVERY_MIN, SAMPLER_PER_RUN } from "./env.js";
+import { COINGECKO_API_KEY, DATA_SOURCE, MAINNET_USDC, SAMPLER_ENABLED, SAMPLER_EVERY_MIN, SAMPLER_PER_RUN } from "./env.js";
 import { dataConn } from "./sources.js";
-import { investigate, type SourcesApi } from "./investigator.js";
+import { type SourcesApi } from "./investigator.js";
 
 /** A clean USDC transfer between exactly two owners: returns the receiving owner. */
 export function cleanRecipient(tx: ParsedTransactionWithMeta | null): string | null {
@@ -40,12 +40,7 @@ export async function collectRecipients(n = 20): Promise<string[]> {
 
 export async function evaluateSample(recipient: string, sources?: SourcesApi) {
   const t = now();
-  // synthetic flight: a person payment created now, floor 10 min, max 24 h — nothing is signed
-  const inv = await investigate(
-    { pending: `sampler:${recipient}`, recipient, isSelf: false, kind: 0, createdTs: t, floorTs: t + 600, maxTs: t + DAY, releaseTs: t + DAY, contact: null, previousR1PassTs: null },
-    { mode: "full", llm: false, sources },
-  );
-  const g = evaluate(inv.obs);
+  const { g } = await assess({ recipient, kind: 0, contact: null }, sources); // nothing is signed
   db.prepare("INSERT INTO sampler (recipient, seen_at, decision, hypothesis, evaluated_at) VALUES (?,?,?,?,?) ON CONFLICT(recipient) DO UPDATE SET decision=excluded.decision, hypothesis=excluded.hypothesis, evaluated_at=excluded.evaluated_at")
     .run(recipient, t, g.decision, g.hypothesis, t);
   return g;
@@ -62,7 +57,7 @@ export async function samplerOnce() {
   }
 }
 
-export const samplerWanted = () => SAMPLER_ENABLED && !!COINGECKO_API_KEY;
+export const samplerWanted = () => SAMPLER_ENABLED && (DATA_SOURCE === "helius" || !!COINGECKO_API_KEY);
 
 export function startSampler(): (() => void) | null {
   if (!samplerWanted()) return null;

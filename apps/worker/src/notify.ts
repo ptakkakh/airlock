@@ -35,6 +35,8 @@ export async function notifyBot(payload: NotifyBody) {
 }
 
 const sent = new Set<string>();
+/** The flight turned out to be still on the way: its real end must be announced again. */
+export function forgetNotified(pending: string) { for (const s of ["landed", "returned", "cancelled"]) sent.delete(`${pending}:${s}`); }
 /** A flight left the air (landed / returned / cancelled). Deduped per process. */
 export function notifyStatus(pending: string, status: FlightStatus, tx?: string | null) {
   if (status === "in_air") return;
@@ -43,5 +45,5 @@ export function notifyStatus(pending: string, status: FlightStatus, tx?: string 
   sent.add(key);
   const f = flights.get(pending);
   if (!f) return;
-  void notifyBot({ type: status, pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, tx: tx ?? null });
+  void notifyBot({ type: status, pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, tx: tx ?? null, fromLane: !!f.fromLane });
 }

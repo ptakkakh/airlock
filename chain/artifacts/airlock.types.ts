@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/airlock.json`.
  */
 export type Airlock = {
-  "address": "toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3",
+  "address": "CDttbzCPTTYtUZ5yZMoPinfKuTzUTodxmsbFUN9WwRmx",
   "metadata": {
     "name": "airlock",
     "version": "0.1.0",
@@ -352,9 +352,183 @@ export type Airlock = {
       ]
     },
     {
+      "name": "openLane",
+      "docs": [
+        "Anyone (crank): turn everything of one token that lies on a lane into a normal send to the",
+        "lane's recipient. The caller lends the rent and gets it back when the send ends.",
+        "SOL is taken from the lane itself; `lane_ata` holds tokens (and wSOL, if somebody sent that)."
+      ],
+      "discriminator": [
+        46,
+        135,
+        95,
+        37,
+        65,
+        18,
+        53,
+        84
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "recipientOwner",
+          "docs": [
+            "and not the owner (paying yourself through a lane would only be a way around the self-send rule)"
+          ]
+        },
+        {
+          "name": "lane",
+          "writable": true
+        },
+        {
+          "name": "laneAta",
+          "docs": [
+            "the lane's associated token account (checked in the handler); may be left out for SOL"
+          ],
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "pending",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              },
+              {
+                "kind": "account",
+                "path": "vault.laneNonce",
+                "account": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "escrow",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "pending"
+              },
+              {
+                "kind": "account",
+                "path": "tokenProgram"
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associatedTokenProgram",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "kind",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "refund",
       "docs": [
-        "Return the money — only ever into the owner's vault.",
+        "Return the money — only ever to the owner: a send from the vault goes back into the vault, a send",
+        "that came through a lane goes back to the owner's wallet (tokens: its associated token account).",
         "owner: any time before release. guard (Telegram \"cancel\" key): same, on the owner's behalf.",
         "agent: only for sends to a person, never for withdrawals to self."
       ],
@@ -385,7 +559,7 @@ export type Airlock = {
           "writable": true
         },
         {
-          "name": "ownerRent",
+          "name": "rentTo",
           "writable": true
         },
         {
@@ -452,64 +626,8 @@ export type Airlock = {
           }
         },
         {
-          "name": "vaultAta",
-          "docs": [
-            "the only possible destination: derived, not chosen by the signer"
-          ],
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "account",
-                "path": "vault"
-              },
-              {
-                "kind": "account",
-                "path": "tokenProgram"
-              },
-              {
-                "kind": "account",
-                "path": "mint"
-              }
-            ],
-            "program": {
-              "kind": "const",
-              "value": [
-                140,
-                151,
-                37,
-                143,
-                78,
-                36,
-                137,
-                241,
-                187,
-                61,
-                16,
-                41,
-                20,
-                142,
-                13,
-                131,
-                11,
-                90,
-                19,
-                153,
-                218,
-                255,
-                16,
-                132,
-                4,
-                142,
-                123,
-                216,
-                219,
-                233,
-                248,
-                89
-              ]
-            }
-          }
+          "name": "refundTo",
+          "writable": true
         },
         {
           "name": "tokenProgram"
@@ -560,7 +678,7 @@ export type Airlock = {
           "writable": true
         },
         {
-          "name": "ownerRent",
+          "name": "rentTo",
           "writable": true
         },
         {
@@ -645,6 +763,185 @@ export type Airlock = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "rescueLane",
+      "docs": [
+        "Owner: take back tokens that lie on a lane and cannot become a send (Token-2022, for example).",
+        "Only ever into the owner's own associated token account."
+      ],
+      "discriminator": [
+        57,
+        108,
+        83,
+        70,
+        223,
+        80,
+        57,
+        75
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "recipientOwner"
+        },
+        {
+          "name": "lane"
+        },
+        {
+          "name": "laneAta",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "lane"
+              },
+              {
+                "kind": "account",
+                "path": "tokenProgram"
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "ownerAta",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "account",
+                "path": "tokenProgram"
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "tokenProgram"
+        }
+      ],
+      "args": [
+        {
+          "name": "kind",
+          "type": "u8"
+        }
+      ]
     },
     {
       "name": "revokeAgent",
@@ -978,6 +1275,16 @@ export type Airlock = {
       "code": 6015,
       "name": "badRecipientAccount",
       "msg": "recipient token account is not the recipient's associated account"
+    },
+    {
+      "code": 6016,
+      "name": "badRefundAccount",
+      "msg": "the money can only go back to the owner"
+    },
+    {
+      "code": 6017,
+      "name": "badLaneAccount",
+      "msg": "token account does not belong to this lane"
     }
   ],
   "types": [
@@ -1062,6 +1369,20 @@ export type Airlock = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "fromLane",
+            "docs": [
+              "came through a lane: a return goes to the owner's wallet instead of the vault"
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "rentTo",
+            "docs": [
+              "who lent the rent of this account and its escrow, and gets it back"
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -1206,6 +1527,13 @@ export type Airlock = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "laneNonce",
+            "docs": [
+              "number of the next send that comes through a lane (see LANE_NONCE_BASE)"
+            ],
+            "type": "u64"
           }
         ]
       }

@@ -24,6 +24,12 @@ export const MAINNET_USDC = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZ
 
 export const COINGECKO_API_KEY = str("COINGECKO_API_KEY");
 export const COINGECKO_BASE_URL = str("COINGECKO_BASE_URL", "https://pro-api.coingecko.com/api/v3");
+/**
+ * Where the recipient's history comes from: "coingecko", or "helius" = indexed Solana data through DATA_RPC_URL.
+ * Unset: CoinGecko when there is a key for it, otherwise Helius.
+ */
+export const DATA_SOURCE = (["coingecko", "helius"].includes(str("DATA_SOURCE")) ? str("DATA_SOURCE") : COINGECKO_API_KEY ? "coingecko" : "helius") as "coingecko" | "helius";
+export const DATA_LABEL = DATA_SOURCE === "helius" ? "Helius" : "CoinGecko";
 export const CG_HISTORY_START = Math.floor(new Date(str("CG_HISTORY_START", "2024-06-01") + "T00:00:00Z").getTime() / 1000);
 
 // LLM settings (OpenRouter key/model, per-wallet overrides) live in llm.ts.
@@ -36,6 +42,8 @@ export const INTERNAL_SECRET = str("INTERNAL_SECRET", "change-me");
 export const TELEGRAM_BOT_USERNAME = str("TELEGRAM_BOT_USERNAME");
 export const WEB_APP_URL = str("WEB_APP_URL", "http://localhost:3000");
 export const ALLOWED_ORIGINS = str("ALLOWED_ORIGINS", "*");
+/** Optional ping URL of an external monitor; whoever knows it can silence the alarm, so it is a secret. */
+export const HEARTBEAT_URL = str("HEARTBEAT_URL");
 
 function loadKeypair(envKey: string, fallbackName: string): Keypair | null {
   // hosted without a disk (Cloudflare): the keypair JSON array is a secret, e.g. AGENT_KEYPAIR_JSON
@@ -55,7 +63,7 @@ export const CRANK = loadKeypair("CRANK_KEYPAIR_PATH", "crank");
 
 export const IS_TEST = CLUSTER !== "mainnet-beta";
 
-/** "owner" (default) = ask CoinGecko about the wallet; "ata" = ask about its USDC token account (SPEC §5.1 note / H1 "GO with patch"). */
+/** "owner" (default) = ask CoinGecko about the wallet; "ata" = ask about its USDC token account instead. */
 export const CG_SUBJECT_MODE = (str("CG_SUBJECT_MODE", "owner") === "ata" ? "ata" : "owner") as "owner" | "ata";
 /** Minimum seconds between two manual rechecks of the same flight (R1.8 separately requires ≥10 min between passing evaluations). */
 export const RECHECK_MIN_SECS = Number(str("RECHECK_MIN_SECS", "60"));
