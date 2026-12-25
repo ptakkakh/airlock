@@ -36,6 +36,7 @@ Zwykły przelew krypto jest ostateczny w chwili podpisu. Airlock dodaje przerwę
 
 - **Portfel zostaje Twój.** Nadal używasz Phantoma. Airlock chroni przelewy rozpoczęte w Airlock i nic poza nimi.
 - **Wynik sprawdzenia widzisz przed podpisem,** a powody każdej decyzji także po nim.
+- **Ty decydujesz, komu ufasz.** Każdy, komu wysyłasz, trafia na listę odbiorców. Gdy przelew dotrze, możesz zaufać adresowi i kolejne pójdą od razu, do dziennego limitu, który wybierzesz. Na zablokowany adres Airlock nic nie wyśle. Adres udający znajomy zatrzyma Cię przed podpisem.
 - **Agent nie może zabrać pieniędzy.** Program pozwala mu zmienić czas doręczenia w Twoich limitach albo oddać pieniądze Tobie. Nie ma jak wysłać ich nigdzie indziej.
 
 > [!WARNING]
@@ -129,7 +130,7 @@ O każdym czasie oczekiwania i każdym zwrocie decyduje historia portfela odbior
 | **Czyta** | Transfery, salda i ceny z indeksowanych danych Solany | Transfery, salda, wymiany i ceny z on-chain API |
 | **Spam bezwartościowych tokenów** | Transfery poniżej 0,50 USD są pomijane | Bez filtra: spam może sprawić, że portfel wygląda zwyczajniej, niż jest |
 
-Gdy `DATA_SOURCE` jest puste, agent używa CoinGecko, jeśli ustawiono jego klucz, a w przeciwnym razie Heliusa. Wersja testowa online korzysta z CoinGecko.
+Gdy `DATA_SOURCE` jest puste, agent używa CoinGecko, jeśli ustawiono jego klucz, a w przeciwnym razie Heliusa. Wersja testowa online korzysta z Heliusa.
 
 Niezależnie od źródła sprawdzenie ma stały budżet zapytań (20 zapytań wielkości CoinGecko na przelew, 6 przy cogodzinnym ponownym sprawdzeniu). Solana RPC mapuje konta tokenów na właścicieli, sprawdza, czy historia nie jest w tyle za siecią, i ogranicza wiek adresu. **RPC może zablokować decyzję, nigdy jej nie wywołuje.**
 
@@ -157,10 +158,11 @@ Program przyjmuje SOL (jako wrapped SOL) i zwykłe tokeny SPL; minty Token-2022 
 
 ## Jak decyduje agent
 
-Model językowy prowadzi dochodzenie: którą historię przeczytać, jak głęboko, czy iść za pieniędzmi o krok dalej. Kod zawsze wykonuje obowiązkowe minimum i pilnuje budżetu. **Samą decyzję liczą deterministyczne, publiczne reguły w [`packages/shared/src/gates.ts`](packages/shared/src/gates.ts). Żaden model ich nie obejdzie.**
+Model językowy prowadzi dochodzenie: którą historię przeczytać, jak głęboko, czy iść za pieniędzmi o krok dalej. Kod zawsze wykonuje obowiązkowe minimum i pilnuje budżetu; z Heliusem to minimum idzie pierwsze, więc nieudane dodatkowe zapytanie modelu nie zepsuje danych. **Samą decyzję liczą deterministyczne, publiczne reguły w [`packages/shared/src/gates.ts`](packages/shared/src/gates.ts). Żaden model ich nie obejdzie.**
 
 - **Bramka D, komplet danych.** Wszystkie zapytania się udały, stronicowanie dokończone, historia nie jest w tyle za siecią, salda świeże. Inaczej: bez skracania, bez zwrotu, a wcześniejsze skrócenie wraca do maksimum.
-- **Bramka S, wcześniejsze doręczenie.** Adres ma co najmniej 90 dni, zwyczajne zachowanie, brak fali nowych wpłacających w 7 dni, brak nagłej zmiany rytmu.
+- **Bramka S, wcześniejsze doręczenie.** Adres ma co najmniej 90 dni, zwyczajne zachowanie, brak fali nowych wpłacających w 7 dni, brak nagłej zmiany rytmu. Gdy da się przeczytać całą historię (Helius), musi też wyraźnie wskazywać na zwykłą osobę, która używała adresu w ostatnich 90 dniach.
+- **Ostrzeżenia.** Oceniana jest cała historia adresu ([`signs.ts`](packages/shared/src/signs.ts)). Wyrządzona już krzywda liczy się wprost i nic jej nie skreśla: ludzie, którym zabrano kilka tokenów naraz, grosze rozsyłane obcym, podrobiony adres. Resztę ważą proste drzewa decyzyjne wyuczone na 1623 prawdziwych adresach ([`model.ts`](packages/shared/src/model.ts)): kto i jak często płaci, komu adres odsyła pieniądze, jak długo pieniądze zostają i jak używany jest portfel. W testach na zgłoszonych oszustach, których nigdy nie widziały, ostrzegły przed 9 na 10. Mylą się też przy zwykłych osobach, najczęściej przy tych, które nie wymieniają tokenów. Uwaga albo silne ostrzeżenie pojawia się przed podpisem i w powiadomieniu. Wyklucza wcześniejszą wypłatę i samo nigdy nie zwraca pieniędzy. Portfel bez historii nie dostaje ostrzeżenia, tylko pełny czas.
 - **Bramka R1, automatyczny zwrot.** Wszystko naraz, w dwóch ocenach co najmniej 10 minut od siebie: zadeklarowana osoba (pilnowane też na Solanie); adres młodszy niż 14 dni; co najmniej 5 różnych wpłacających w 24 h, 80% po raz pierwszy; co najmniej 90% każdej wpłaty wypłacone dalej, mediana poniżej 30 minut; saldo poniżej 20 USD; wypłaty na najwyżej 2 adresy, żaden wielkości giełdy; adres docelowy też przesyła dalej albo zasilają go inne świeże adresy.
 - **Brak danych nigdy niczego nie skraca i nigdy nie zwraca.** Oznacza pełny czas.
 
@@ -191,6 +193,7 @@ W sieci testowej lista portfeli ma portfel testowy, a **Testowe USDC** woła fau
 
 - Świeży adres użyty raz i milczący do doręczenia jest dla danych niewidoczny. Chronią wtedy tylko czas (maksimum), ciągłość kontaktu i cofnięcie jednym stuknięciem.
 - Oszustwa z wpłatą na adres depozytowy giełdy są rozpoznawane jako konto giełdy i nigdy nie są zwracane automatycznie.
+- Przelew na zaufany adres to zwykły przelew z portfela: nie da się go cofnąć. Lista odbiorców jest zapisana tylko w Twojej przeglądarce.
 - Bez tokenów Token-2022 i bez NFT. W czasie oczekiwania wartość przelewu w dolarach zmienia się razem z ceną tokena (poza dolarowymi monetami).
 - Progi to wartości startowe, nieskalibrowane na oznaczonych danych o oszustwach. Reguły są publiczne, więc ostrożny oszust może uniknąć automatycznego zwrotu. Wstrzymanie, wyjaśnienie i cofnięcie zostają.
 - Na Solanie nigdy nie trafiają etykiety typu „oszustwo”, tylko decyzja i hash dowodów.
@@ -211,4 +214,4 @@ Zanim pojawią się prawdziwe pieniądze:
 
 ## Licencja
 
-[MIT](LICENSE). Dane w wersji online: [Powered by CoinGecko API](https://www.coingecko.com/en/api/?utm_source=airlock&utm_medium=referral). Airlock nie jest powiązany z CoinGecko.
+[MIT](LICENSE). Dane w wynikach testów i nagranych przykładach: [Powered by CoinGecko API](https://www.coingecko.com/en/api/?utm_source=airlock&utm_medium=referral). Airlock nie jest powiązany z CoinGecko.

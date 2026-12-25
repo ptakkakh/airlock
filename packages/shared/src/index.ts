@@ -7,3 +7,7 @@ export * from "./evidence.js";
 export * from "./card.js";
 export * from "./copy.js";
 export * from "./signed.js";
+export * from "./facts.js";
+export { score } from "./model.js";
+export * from "./signs.js";
+export * from "./recipients.js";

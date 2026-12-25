@@ -159,3 +159,17 @@ test("a payment to a protected address: noticed, and later back in the wallet, n
     assert.match(F.formatNotify({ ...n, type }, "pl", "https://airlock.test").text, /w Airlock/);
   }
 });
+
+test("a warning about the address: said in the chat language, with a way to cancel", () => {
+  const n = { ...base, decision: "max", hypothesis: "H11_collects_from_strangers", headline: "Full protection time · Collects from strangers and never pays back", warning: "strong" };
+  const pl = F.formatDecision(n, "pl", HTTPS, NOW);
+  assert.match(pl.text, /^! <b>/);
+  assert.match(pl.text, /Zbiera pieniądze od obcych i nic nie oddaje\nTen adres zachowuje się jak adresy oszustów/);
+  assert.equal(pl.reply_markup.inline_keyboard[0].length, 2);
+  assert.match(F.formatDecision({ ...n, dataComplete: false }, "en", HTTPS, NOW).text, /Collects from strangers.*\nThis address behaves like/, "a warning is not hidden by missing data");
+  assert.match(F.formatDecision({ ...n, warning: "caution" }, "en", HTTPS, NOW).text, /^• <b>.*\n.*\n.*\nThis doesn't look like/);
+  assert.equal(F.formatDecision({ ...n, warning: "none" }, "en", HTTPS, NOW).reply_markup.inline_keyboard[0].length, 1);
+  const done = F.formatDecision({ ...n, decision: "refund", tx: "sig" }, "en", HTTPS, NOW);
+  assert.equal(done.reply_markup.inline_keyboard[0].length, 1);
+  assert.doesNotMatch(done.text, /Cancel unless/);
+});

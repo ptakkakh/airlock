@@ -3,7 +3,8 @@
 
 import { DAY, T } from "./constants.js";
 import { computeMetrics, type ComputedMetrics } from "./metrics.js";
-import type { Condition, GateResult, Hypothesis, Observation } from "./types.js";
+import { isExchangeDeposit, isLargeService, isOrdinaryLife, STILL_USED_DAYS, weigh } from "./signs.js";
+import type { Condition, GateResult, Hypothesis, Observation, Warning } from "./types.js";
 
 const c = (id: string, label: string, pass: boolean, metricIds: string[] = []): Condition => ({ id, label, pass, metricIds });
 
@@ -22,7 +23,7 @@ function isExchangeSized(h: Observation["hubs"][number]): boolean | null {
   return (h.totalValueUsd ?? 0) >= T.exchangeMinBalanceUsd || (h.senders7d ?? 0) >= T.exchangeMinSenders7d;
 }
 
-export function gateS(obs: Observation, m: ComputedMetrics, dPass: boolean): Condition[] {
+export function gateS(obs: Observation, m: ComputedMetrics, dPass: boolean, warning: Warning): Condition[] {
   const cgReaches90 = obs.now - obs.cgHistoryStart >= T.shortenMinAgeDays * DAY;
   const agePass =
     (obs.cgAgeDays !== null && obs.cgAgeDays >= T.shortenMinAgeDays) ||
@@ -42,6 +43,11 @@ export function gateS(obs: Observation, m: ComputedMetrics, dPass: boolean): Con
     c("S4", "Few first-time senders in 7 days and no sweeping", m.newSenders7d.length < T.newSenders7dMax && noSweep, ["new_senders_7d", "sweep_median_secs_7d", "balance_usd"]),
     c("S5", "Continuity with the known contact address", obs.contact === null || obs.contact.linked, obs.contact ? ["contact_linked"] : []),
     c("S6", "No sudden change of rhythm on an old address", !m.h7, ["h7_rhythm_change"]),
+    // only a source that can read a whole history is asked for this
+    ...(obs.life === undefined || obs.life === null ? [] : [
+      c("S7", "The whole history speaks for an ordinary person who still uses the address",
+        isOrdinaryLife(obs, warning) && (obs.life.lastTs ?? 0) >= obs.now - STILL_USED_DAYS * DAY),
+    ]),
   ];
 }
 
@@ -74,7 +80,15 @@ export function gateR1(obs: Observation, m: ComputedMetrics, dPass: boolean): Co
   ];
 }
 
-export function classify(obs: Observation, m: ComputedMetrics, r1Core: boolean): Hypothesis {
+export function classify(obs: Observation, m: ComputedMetrics, r1Core: boolean, warning: Warning): Hypothesis {
+  const has = (id: string) => warning.signs.some((s) => s.id === id);
+  const seen = r1Core ? null
+    : warning.level !== "strong" ? null
+    : has("robbed") ? "H9_takes_everything" as const
+    : has("imitates") || has("dust") ? "H10_imitator" as const
+    : has("never_back") || has("crowd") ? "H11_collects_from_strangers" as const
+    : "H12_no_ordinary_life" as const;
+  if (seen) return seen;
   if (obs.contact && obs.contact.alive && !obs.contact.linked && obs.transfers.length === 0) return "H8_not_this_contact";
   // no transfers seen only means "no history" when the data was complete; otherwise we simply do not know
   const got = obs.completeness;
@@ -82,12 +96,15 @@ export function classify(obs: Observation, m: ComputedMetrics, r1Core: boolean):
   if (obs.transfers.length === 0) return complete ? "H4_fresh_quiet" : "unknown";
   if (r1Core) return "H6_aggregating_mule";
   if (m.h7) return "H7_old_address_new_rhythm";
+  if (obs.life && isLargeService(obs.life, obs.balanceUsd)) return "H13_large_service";
+  if (obs.life && isExchangeDeposit(obs.life)) return "H3_exchange_deposit";
   const exch = obs.hubs.some((h) => isExchangeSized(h) === true);
   if (exch && m.sweepMedianSecs24 !== null && m.sweepMedianSecs24 < T.r1MaxSweepMedianSecs) return "H3_exchange_deposit";
   if (m.distinctOwners24.length >= 3 && m.sweepMedianSecs24 !== null && m.sweepMedianSecs24 < T.r1MaxSweepMedianSecs) return "H5_flow_through_mule";
+  if (warning.level === "caution") return "H12_no_ordinary_life";
   if (m.returningPayers.length >= 1 && m.distinctOwners24.length + m.returningPayers.length >= 3 && (obs.balanceUsd ?? 0) >= T.ordinaryMinBalanceUsd)
     return "H2_shop_or_freelancer";
-  if ((m.historyDays ?? 0) >= 30) return "H1_person_with_history";
+  if ((m.historyDays ?? 0) >= 30 && (!obs.life || isOrdinaryLife(obs, warning))) return "H1_person_with_history";
   return "unknown";
 }
 
@@ -96,14 +113,15 @@ export function evaluate(obs: Observation): GateResult {
   const m = computeMetrics(obs);
   const d = gateD(obs);
   const dPass = d.every((x) => x.pass);
-  const s = gateS(obs, m, dPass);
+  const warning = weigh(obs);
+  const s = gateS(obs, m, dPass, warning);
   const sPass = s.every((x) => x.pass);
   const r1 = gateR1(obs, m, dPass);
   const r1Core = r1.every((x) => x.pass);
   const secondInARow =
     r1Core && obs.previousR1PassTs !== null && obs.now - obs.previousR1PassTs >= T.r1MinSecsBetweenEvals;
   const r1Cond8 = c("R1.8", "Rules 1–7 held in two evaluations ≥10 min apart", secondInARow);
-  const hypothesis = classify(obs, m, r1Core);
+  const hypothesis = classify(obs, m, r1Core, warning);
 
   const shortened = obs.releaseTs < obs.maxTs;
   let decision: GateResult["decision"] = "max";
@@ -113,6 +131,8 @@ export function evaluate(obs: Observation): GateResult {
   const halfPass =
     dPass && !obs.isSelf && s[2]!.pass && s[4]!.pass && s[5]!.pass &&
     (m.historyDays ?? 0) >= T.halfMinHistoryDays && (obs.balanceUsd ?? 0) >= T.ordinaryMinBalanceUsd &&
+    // a warning never returns money by itself, but nobody who earned one gets the money sooner
+    warning.level === "none" && (!obs.life || isOrdinaryLife(obs, warning)) &&
     hypothesis === "H2_shop_or_freelancer";
 
   if (obs.isSelf) {
@@ -141,6 +161,7 @@ export function evaluate(obs: Observation): GateResult {
     d: { pass: dPass, conditions: d },
     s: { pass: sPass, conditions: s },
     r1: { pass: r1Core && secondInARow, passesInARow: r1Core ? (secondInARow ? 2 : 1) : 0, conditions: [...r1, r1Cond8] },
+    warning,
     metrics: m.list,
   };
 }

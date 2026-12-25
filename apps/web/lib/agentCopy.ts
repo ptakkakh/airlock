@@ -27,15 +27,70 @@ const conditions = new Map<string, string>([
   ["Sweeps to ≤2 addresses, none exchange-sized","Środki trafiają na najwyżej 2 adresy, żaden nie ma skali giełdy"],
   ["Sweep destination itself forwards funds or is fed by fresh addresses","Adres docelowy przesyła środki dalej lub otrzymuje je z nowych adresów"],
   ["Rules 1–7 held in two evaluations ≥10 min apart","Warunki 1–7 spełniono dwukrotnie w odstępie co najmniej 10 min"],
+  ["The whole history speaks for an ordinary person who still uses the address","Cała historia wskazuje na zwykłą osobę, która nadal używa adresu"],
+  // signs: packages/shared/src/signs.ts
+  ["People handed over several tokens at once and got nothing","Oddano mu kilka tokenów naraz i nic nie dostano w zamian"],
+  ["Its first and last characters copy an address that others really pay","Początek i koniec adresu naśladują inny, prawdziwie używany adres"],
+  ["Sends crumbs to strangers","Rozsyła obcym groszowe kwoty"],
+  ["Hardly ever pays anyone back","Prawie nikomu nic nie odsyła"],
+  ["Most people paid it only once","Większość osób zapłaciła tu tylko raz"],
+  ["Keeps nothing of what it receives","Nie zostawia sobie nic z wpłat"],
+  ["Used for less than a week","Używany krócej niż tydzień"],
+  ["Used for less than two months","Używany krócej niż dwa miesiące"],
+  ["Used for more than a year","Używany dłużej niż rok"],
+  ["Sends the money on within a day","W ciągu doby wysyła pieniądze dalej"],
+  ["Passes nearly everything to one address","Prawie wszystko przekazuje na jeden adres"],
+  ["Has never paid anyone","Nigdy nikomu nie zapłacił"],
+  ["Many different people pay it, few get anything back","Płaci mu wiele osób, mało która coś dostaje z powrotem"],
+  ["Trades tokens like an ordinary user","Wymienia tokeny jak zwykły użytkownik"],
+  ["The same people pay it again and again","Te same osoby płacą tu wielokrotnie"],
+  ["Pays many different addresses","Płaci na wiele różnych adresów"],
+  ["Is not paid the way ordinary people are","Dostaje wpłaty inaczej niż zwykłe osoby"],
+  ["Is paid the way ordinary people are","Dostaje wpłaty tak jak zwykłe osoby"],
+  ["Is not used the way people use a wallet","Nie jest używany tak, jak ludzie używają portfela"],
+  ["Is used the way people use a wallet","Jest używany tak, jak ludzie używają portfela"],
+  ["Hardly ever trades tokens","Prawie nie wymienia tokenów"],
+  ["Keeps part of what it receives","Zostawia sobie część wpłat"],
+  ["Moves unusual amounts","Obraca nietypowymi kwotami"],
+  ["Moves ordinary amounts","Obraca zwyczajnymi kwotami"],
+  ["Has sent very small amounts to others","Wysyłał innym groszowe kwoty"],
+  ["Pays back the people who pay it","Odsyła pieniądze tym, którzy mu płacą"],
 ]);
 
-export function conditionText(text: string, lang: Lang) {
+// The rules are written as what should be true. A rule that failed needs its own sentence, or a brand-new
+// address reads "Address active for at least 90 days". `detail`: whether the figures help the reader.
+const failed: Record<string, { en: string; pl: string; detail?: boolean }> = {
+  "Address active for at least 90 days": { en: "Less than 90 days of known history", pl: "Mniej niż 90 dni znanej historii" },
+  "Ordinary behaviour in the wallet history": { en: "Too little ordinary activity to judge by", pl: "Za mało zwyczajnej aktywności, żeby ją ocenić", detail: true },
+  "Ordinary behaviour in CoinGecko data": { en: "Too little ordinary activity to judge by", pl: "Za mało zwyczajnej aktywności, żeby ją ocenić", detail: true },
+  "Few first-time senders in 7 days and no sweeping": { en: "Many first-time senders, or money passed on quickly", pl: "Wielu nowych nadawców albo pieniądze szybko idą dalej", detail: true },
+  "Continuity with the known contact address": { en: "No link to the known address of this person", pl: "Brak powiązania ze znanym adresem tej osoby" },
+  "No sudden change of rhythm on an old address": { en: "An old address that suddenly behaves differently", pl: "Stary adres, który nagle zachowuje się inaczej" },
+  "All history calls returned 200": { en: "Part of the history couldn’t be read", pl: "Nie udało się odczytać części historii" },
+  "Pagination finished within budget": { en: "The history is too long to read in full", pl: "Historia jest zbyt długa, żeby odczytać ją w całości" },
+  "History is not behind the chain (freshness canary)": { en: "The history is out of date", pl: "Historia jest nieaktualna" },
+  "The whole history speaks for an ordinary person who still uses the address": { en: "The history doesn’t clearly show an ordinary person who still uses the address", pl: "Historia nie wskazuje wyraźnie na zwykłą osobę, która nadal używa adresu" },
+  "Balances refreshed < 15 min ago": { en: "The balances are out of date", pl: "Salda są nieaktualne" },
+};
+
+export function conditionText(text: string, lang: Lang, pass = true): string | null {
+  if (!pass) {
+    const [label, detail] = text.split(" — ");
+    const f = failed[label!];
+    if (f) {
+      if (!f.detail || !detail) return f[lang];
+      return `${f[lang]} — ${lang === "en" ? detail : conditionText(text, lang)?.split(" — ")[1] ?? detail}`;
+    }
+  }
   if (lang === "en") return text;
   const [label, detail] = text.split(" — ");
   const translated = conditions.get(label!);
   if (!translated) return null;
   if (!detail) return translated;
   const localized = detail.replaceAll("n/a", "brak danych")
+    .replace(/^(\S+) left of (\S+)$/, "zostało $1 z $2").replace(/^(\d+) payments from (\d+)$/, "wpłaty: $1, osoby: $2")
+    .replace(/^(\d+) (?:person|people)$/, "osoby: $1").replace(/^(\d+) transfers$/, "przelewy: $1").replace(/^(\d+) payments received$/, "otrzymane wpłaty: $1").replace(/^(\d+) swaps$/, "wymiany: $1").replace(/^(\d+) transactions in (.+)$/, "transakcje: $1, czas: $2").replace(/^usually (\S+) in$/, "zwykle wpływa $1")
+    .replace(/^(\d+) of (\d+) payers$/, "$1 z $2 nadawców").replace("less than a day", "mniej niż dzień")
     .replaceAll("returning payers", "powracających nadawców")
     .replaceAll("active days", "dni aktywności").replaceAll("history ", "historia ").replaceAll("balance", "saldo")
     .replaceAll("first-time senders in 7 d", "nowych nadawców w ciągu 7 dni")
@@ -63,6 +118,8 @@ export function reportTitle(original: string, decision: Decision | null, lang: L
 }
 
 export function reportAdvice(original: string, decision: Decision | null, lang: Lang) {
+  if (lang === "pl" && original.startsWith("This address behaves like the ones used in scams")) return "Ten adres zachowuje się jak adresy oszustów. Cofnij przelew, chyba że znasz właściciela i potwierdzisz z nim adres w rozmowie.";
+  if (lang === "pl" && original.startsWith("Nothing here shows an ordinary person")) return "Nic tu nie wskazuje na zwykłą osobę. Zanim puścisz pieniądze dalej, potwierdź adres z właścicielem w rozmowie.";
   return lang === "en" ? original : decision ? advice[decision] : "Sprawdź szczegóły decyzji agenta.";
 }
 
@@ -70,6 +127,7 @@ const tools: Record<string, string> = {
   recent: "Przelewy z ostatnich 7 dni", inflow24: "Wpłaty z ostatniej doby", outflow24: "Wypłaty z ostatniej doby",
   history: "Historia przelewów", age_probe: "Wiek portfela", balances: "Salda portfela",
   trades: "Transakcje z ostatniej doby", hub: "Adres docelowy", hub_feeders: "Wiek adresów zasilających",
+  life: "Cała historia adresu", exit: "Dokąd trafiają pieniądze", imitation: "Podobieństwo do innych adresów",
   contact_check: "Powiązanie ze znanym kontaktem", rpc_age: "Wiek adresu według RPC", fresh_canary: "Aktualność danych",
 };
 

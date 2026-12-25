@@ -137,7 +137,7 @@ function HangarInner() {
           </div>
         </Companion>
         <div className="actions">
-          <Link prefetch={active ? false : null} className="btn btn--primary" href={asset ? `/app/send?mint=${asset.mint}` : "/app/send"} data-tour="send"><Plane/>{t("sendProtected")}</Link>
+          <Link prefetch={active ? false : null} className="btn btn--primary" href={asset ? `/app/send?mint=${asset.mint}` : "/app/send"} data-tour="send"><Plane/>{t("send")}</Link>
           {IS_TEST && (
             <button className="btn btn--soft" disabled={faucet === "busy"} onClick={getTestUsdc}><Fuel/>{faucet === "busy" ? t("requesting") : t("testUsdc")}</button>
           )}

@@ -3,13 +3,15 @@
 import { conditionText, radioText, reportAdvice, reportTitle, txText, tidyNumbers } from "@/lib/agentCopy";
 import { sound } from "@/lib/sound";
 import { Reveal } from "@/components/Motion";
-import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import type { FlightDto, RadioLine } from "@airlock/shared";
 import { TopBar } from "@/components/Shell";
 import { FlightPath } from "@/components/FlightPath";
 import { StatusChip } from "@/components/FlightItem";
 import { Attribution } from "@/components/Brand";
+import { AfterTransfer } from "@/components/Recipients";
+import { useRecipients } from "@/lib/recipients";
 import { Check, External, Refresh, Return } from "@/components/icons";
 import { api } from "@/lib/api";
 import { chainFlight, explainError, useAirlockActions } from "@/lib/chain";
@@ -27,6 +29,8 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
   const { publicKey } = useWallet();
   const actions = useAirlockActions();
   const [f, setF] = useState<FlightDto | null>(null);
+  // this one transfer is history enough: whether it arrived decides if trust may be offered
+  const list = useRecipients(useMemo(() => (f ? [f] : []), [f]));
   const [radio, setRadio] = useState<RadioLine[]>([]);
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState<null | "back" | "recheck">(null);
@@ -61,6 +65,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
   if (!f) return (<><TopBar title={flightNo(id)} back="/app" /><Skeleton kind="panel" rows={3} /></>);
 
   const isOwner = publicKey?.toBase58() === f.owner;
+  const name = isOwner ? list.find(f.recipient)?.name : f.label;
   // opened from the Telegram "Cancel transfer" button: point at the one action, the owner still signs
   const wantCancel = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("cancel") === "1";
   const circling = f.decision === "extend_max" || f.decision === "refund_pending";
@@ -73,7 +78,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
 
       <section className="card transfer-overview">
         <div className="row between" style={{ marginBottom: 4 }}>
-          <span className="muted" style={{ fontSize: 13 }}>{f.label ? `${f.label} · ` : ""}<span className="mono">{short(f.recipient)}</span></span>
+          <span className="muted" style={{ fontSize: 13 }}>{name ? `${name} · ` : ""}<span className="mono">{short(f.recipient)}</span></span>
           <StatusChip f={f} />
         </div>
         <div className="row between" style={{ alignItems: "baseline", marginBottom: 18 }}>
@@ -115,6 +120,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
           </>
         )}
         <Reveal>{msg && <div className="note" style={{ marginTop: 12 }}>{t(msg)}</div>}</Reveal>
+        {isOwner && <AfterTransfer f={f} list={list} />}
       </section>
 
       <Reveal>{!online && <div className="trust" style={{ marginTop: 12 }}>{t("workerOff")}</div>}</Reveal>
@@ -127,7 +133,7 @@ export default function FlightPage({ params }: { params: Promise<{ id: string }>
             {f.card.lines.map((l, i) => (
               <div key={i} className="report__line">
                 <span className={`report__tick ${l.pass ? "ok" : "no"}`}>{l.pass ? <Check size={13} /> : "–"}</span>
-                <div>{tidyNumbers(conditionText(l.text, lang) ?? (l.pass ? t("checkPassed") : t("checkFailed")))}</div>
+                <div>{tidyNumbers(conditionText(l.text, lang, l.pass) ?? (l.pass ? t("checkPassed") : t("checkFailed")))}</div>
               </div>
             ))}
             <div className="trust" style={{ marginTop: 12 }}>{reportAdvice(f.card.advice, f.decision, lang)}</div>

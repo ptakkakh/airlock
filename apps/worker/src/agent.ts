@@ -69,11 +69,12 @@ export function buildEvidence(pending: string, g: GateResult, calls: CallLog[], 
     calls,
     owner_map: ownerMap,
     hypothesis: g.hypothesis,
+    warning: g.warning,
     card,
     model,
     prompt_version: PROMPT_VERSION,
     created_at: createdAt,
-    versions: { worker: WORKER_VERSION, gates: "gates-v1", prompt: PROMPT_VERSION },
+    versions: { worker: WORKER_VERSION, gates: "gates-v2", prompt: PROMPT_VERSION },
     observation_summary: {},
   };
   return ev;
@@ -174,8 +175,9 @@ export async function runDecision(pending: string, mode: "full" | "recheck", pro
   const g = evaluate(inv.obs);
   const card = buildCard(g, inv.calls, f.label);
   // LLM may phrase the headline; any number not among metric values ⇒ retry once, then keep the template
+  // a warning keeps its fixed wording: the model must not be able to soften it
   let llmHeadlineUsed = false;
-  for (let attempt = 0; attempt < 2 && llmCfg && inv.llmUsed; attempt++) {
+  for (let attempt = 0; attempt < 2 && llmCfg && inv.llmUsed && g.warning.level === "none"; attempt++) {
     const h = await llmHeadline(headlinePrompt(f, g), llmCfg);
     if (h && validateLlmText(h, g.metrics)) { card.headline = `${h} · ${card.headline.split(" · ").pop()}`; llmHeadlineUsed = true; break; }
   }
@@ -201,7 +203,7 @@ export async function runDecision(pending: string, mode: "full" | "recheck", pro
   const r1PassTs = r1Core ? (subj.previousR1PassTs ?? inv.obs.now) : null;
   // "changed" also when the previous decision never made it on-chain (e.g. fee payer had no SOL)
   const decisionChanged = row.decision !== g.decision || !kv.get(`anchored:${pending}`);
-  push("decision", `${card.headline} — evidence ${hex.slice(0, 8)}…`, { decision: g.decision, hypothesis: g.hypothesis, evidenceHash: hex, rule: ev.rule });
+  push("decision", `${card.headline} — evidence ${hex.slice(0, 8)}…`, { decision: g.decision, hypothesis: g.hypothesis, warning: g.warning.level, evidenceHash: hex, rule: ev.rule });
 
   // ---------------- on-chain
   const chainTs = await chainNow();
@@ -220,8 +222,10 @@ export async function runDecision(pending: string, mode: "full" | "recheck", pro
     if (second < flights.get(pending)!.releaseTs) flights.planEval(pending, second);
   }
   if (DATA_SOURCE === "helius" || COINGECKO_API_KEY) mark("data", inv.obs.completeness.allCallsOk ? null : "failed calls");
+  // an owner's own key that ran out is their business, not a fault of this worker
+  if (llmCfg?.source === "server" && mode === "full") mark("model", inv.llmUsed ? null : inv.llmError ?? "no answer");
   kv.set(`obs:${pending}`, JSON.stringify(inv.cache));
-  await notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx, dataComplete: g.d.pass });
+  await notifyBot({ type: "decision", pending, owner: f.owner, recipient: f.recipient, amount: f.amount, symbol: f.symbol, decision: g.decision, hypothesis: g.hypothesis, headline: card.headline, advice: card.advice, evidenceHash: hex, tx, dataComplete: g.d.pass, warning: g.warning.level });
   return { decision: g.decision, evidenceHash: hex, action, tx, obs: inv.obs };
 }
 

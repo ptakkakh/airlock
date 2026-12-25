@@ -24,6 +24,8 @@ new_sqlite_classes = ["Tower"]
 [vars]
 SOLANA_CLUSTER = "devnet"
 PROGRAM_ID = "toeC7VkiFHkGQFFTc1GfXSWXmpCbGXQzjGMPcQsNGe3"
+# where the recipient's history comes from; needs a Helius address in the DATA_RPC_URL secret
+DATA_SOURCE = "helius"
 COINGECKO_BASE_URL = "https://pro-api.coingecko.com/api/v3"
 CG_HISTORY_START = "2024-06-01"
 OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash"

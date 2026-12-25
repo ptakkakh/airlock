@@ -11,7 +11,7 @@ import type { WalletName } from "@solana/wallet-adapter-base";
 import { Sky, Companion } from "./Sky";
 import { Brand } from "./Brand";
 import { TOUR_EVENT } from "./Tour";
-import { Back, Board, Gear, Hangar, Plane, Radar, Wallet } from "./icons";
+import { Back, Board, Gear, Hangar, People, Plane, Wallet } from "./icons";
 import { LangToggle, useT } from "@/lib/i18n";
 import { short } from "@/lib/format";
 import { connectUrl } from "@/lib/returnPath";
@@ -36,13 +36,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const detail = path.startsWith("/app/transfer/");
   const tabs = [
     { href: "/app", label: t("tabHome"), icon: <Hangar /> },
-    { href: "/app/radar", label: t("radar"), icon: <Radar /> },
+    { href: "/app/recipients", label: t("people"), icon: <People /> },
     { href: "/app/send", label: t("send"), icon: <Plane /> },
     { href: "/app/transfers", label: t("flights"), icon: <Board /> },
     { href: "/app/settings", label: t("flightPlan"), icon: <Gear /> },
   ];
   const intro = {
     "/app/send": pl ? ["Przelew", "Przed podpisaniem sprawdź adres, kwotę i czas ochrony."] : ["Send", "Review the address, amount and protection time before signing."],
+    "/app/recipients": pl ? ["Twoi odbiorcy", "Ty decydujesz, komu ufasz. Zaufani dostają pieniądze od razu, reszta najpierw czeka."] : ["Your recipients", "You decide whom to trust. Trusted recipients get the money straight away, everyone else waits first."],
     "/app/radar": pl ? ["Decyzje agenta", "Zobacz, jak historia portfela wpływa na czas ochrony."] : ["Agent decisions", "See how wallet history changes the protection time."],
     "/app/transfers": pl ? ["Twoje przelewy", "Wybierz przelew, aby zobaczyć jego status i decyzje agenta."] : ["Your transfers", "Choose a transfer to see its status and the agent’s decisions."],
     "/app/settings": pl ? ["Twoja ochrona", "Sprawdź limity, ustawienia agenta i powiadomienia."] : ["Your protection", "Review your limits, agent preferences and alerts."],
@@ -55,7 +56,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Brand href="/app" />
           <nav className="tabbar" aria-label={pl ? "Nawigacja" : "Main"}>
             {tabs.map(tab => (
-              <Link prefetch={active ? false : null} key={tab.href} href={tab.href} className="tab" data-tour={tab.href === "/app/radar" ? "radar" : undefined} onNavigate={() => { if (path !== tab.href) sound("select"); }}
+              <Link prefetch={active ? false : null} key={tab.href} href={tab.href} className="tab" data-tour={tab.href === "/app/recipients" ? "people" : undefined} onNavigate={() => { if (path !== tab.href) sound("select"); }}
                 aria-current={(detail ? "/app/transfers" : path) === tab.href ? "page" : undefined}>
                 {tab.icon}<span>{tab.label}</span>
               </Link>

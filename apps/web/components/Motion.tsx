@@ -22,7 +22,7 @@ export function MotionDialog({ open, onDismiss, label, panelClass = "sheet", chi
       if (!node.open) {
         node.showModal();
         sound("open");
-        node.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+        node.querySelector<HTMLInputElement>("input:not([data-quiet])")?.focus({ preventScroll: true });
       }
       setPresent(true);
       return;

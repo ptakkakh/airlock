@@ -431,6 +431,16 @@ export function useAirlockActions() {
       ]);
       return { sig, pending: pending.toBase58() };
     },
+    /** A plain wallet transfer to a trusted recipient: no wait and no way back. The caller decides who qualifies (sendRoute). */
+    async sendNow(recipient: PublicKey, amount: string, token: TokenInfo) {
+      const owner = need();
+      if (recipient.equals(owner)) throw new Error("The recipient is this wallet");
+      const mint = new PublicKey(token.mint), units = toUnits(amount, token.decimals);
+      return send(isNativeMint(mint) ? [SystemProgram.transfer({ fromPubkey: owner, toPubkey: recipient, lamports: units })] : [
+        ixCreateAtaIdempotent(owner, recipient, mint),
+        ixTransferChecked({ source: ata(owner, mint), mint, dest: ata(recipient, mint), owner, amount: units, decimals: token.decimals }),
+      ]);
+    },
     async turnBack(f: FlightDto) {
       const owner = need();
       const pending = new PublicKey(f.pending), mint = new PublicKey(f.mint);

@@ -1,13 +1,13 @@
 // What the agent knows about an address before any money moves: the same fixed plan and the same rules as for a real
 // transfer. Nothing is signed, and nothing about the request is stored.
 
-import { buildCard, DAY, evaluate, type Decision, type ExplanationCard, type GateResult } from "@airlock/shared";
+import { buildCard, DAY, evaluate, type Decision, type ExplanationCard, type GateResult, type WarningLevel } from "@airlock/shared";
 import { now } from "./db.js";
 import { investigate, type InvestigationResult, type SourcesApi } from "./investigator.js";
 
 export interface CheckRequest { recipient: string; kind: 0 | 1; contact: string | null }
 /** `complete`: false = some data could not be read, so the answer says nothing about the recipient */
-export interface CheckResult { decision: Decision; complete: boolean; card: ExplanationCard }
+export interface CheckResult { decision: Decision; complete: boolean; /** holds even when `complete` is false: what was seen was seen */ warning: WarningLevel; card: ExplanationCard }
 
 /** Judge an address as the recipient of a payment sent now: at least 10 minutes, at most a day. */
 export async function assess(o: CheckRequest, sources?: SourcesApi, t = now()): Promise<{ g: GateResult; calls: InvestigationResult["calls"] }> {
@@ -30,7 +30,7 @@ export function checkRecipient(o: CheckRequest, sources?: SourcesApi, t?: number
   const known = fresh(o);
   if (known) return known;
   const key = keyOf(o);
-  const result = assess(o, sources, t).then(({ g, calls }) => ({ decision: g.decision, complete: g.d.pass, card: buildCard(g, calls) }));
+  const result = assess(o, sources, t).then(({ g, calls }) => ({ decision: g.decision, complete: g.d.pass, warning: g.warning.level, card: buildCard(g, calls) }));
   recent.delete(key);
   recent.set(key, { at: now(), result });
   if (recent.size > KEEP_MAX) recent.delete(recent.keys().next().value!);

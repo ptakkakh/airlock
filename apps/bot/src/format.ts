@@ -3,7 +3,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { DECISION_COPY, HYPOTHESIS_COPY, STATUS_COPY, VOCAB, type Lang } from "@airlock/shared/copy";
-import type { Decision, Hypothesis } from "@airlock/shared";
+import type { Decision, Hypothesis, WarningLevel } from "@airlock/shared";
 
 export type { Lang };
 /** Always a plain link. A web_app button would make this a Mini App, and Telegram lets Mini Apps use only TON wallets. */
@@ -20,6 +20,8 @@ export interface DecisionNotify {
   evidenceHash?: string | null; tx?: string | null; releaseTs?: number | null; label?: string | null;
   /** false = some of the recipient's data could not be loaded, so nothing may be concluded from what is missing */
   dataComplete?: boolean;
+  /** what speaks against the address; holds even when the data is incomplete */
+  warning?: WarningLevel;
   chats?: ChatRef[];
 }
 export interface StatusNotify {
@@ -102,8 +104,8 @@ export const flightUrl = (webAppUrl: string, pending: string, cancel = false) =>
   `${webAppUrl.replace(/\/+$/, "")}/app/transfer/${pending}${cancel ? "?cancel=1" : ""}`;
 
 const T = {
-  pl: { view: "Zobacz przelew", cancel: "Cofnij przelew", left: "do cofnięcia jeszcze", noData: "Nie udało się pobrać wszystkich danych o odbiorcy", noFlights: "Nic nie jest teraz w drodze.", started: "Mam Twój przelew, sprawdzam odbiorcę", wallet: "Z powrotem w Twoim portfelu" },
-  en: { view: "View transfer", cancel: "Cancel transfer", left: "reversible for", noData: "Some of the recipient's data could not be loaded", noFlights: "Nothing is on the way right now.", started: "Got your payment, checking the recipient", wallet: "Back in your wallet" },
+  pl: { view: "Zobacz przelew", cancel: "Cofnij przelew", left: "do cofnięcia jeszcze", noData: "Nie udało się pobrać wszystkich danych o odbiorcy", noFlights: "Nic nie jest teraz w drodze.", strong: "Ten adres zachowuje się jak adresy oszustów. Cofnij przelew, jeśli nie potwierdzisz go z właścicielem w rozmowie.", caution: "To nie wygląda na portfel zwykłej osoby. Potwierdź adres z właścicielem w rozmowie.", started: "Mam Twój przelew, sprawdzam odbiorcę", wallet: "Z powrotem w Twoim portfelu" },
+  en: { view: "View transfer", cancel: "Cancel transfer", left: "reversible for", noData: "Some of the recipient's data could not be loaded", noFlights: "Nothing is on the way right now.", strong: "This address behaves like the ones used in scams. Cancel unless you confirm it with the owner by voice.", caution: "This doesn't look like an ordinary person's wallet. Confirm the address with the owner by voice.", started: "Got your payment, checking the recipient", wallet: "Back in your wallet" },
 } as const;
 
 /**
@@ -111,10 +113,11 @@ const T = {
  * "Cancel" opens the transfer page where the owner signs the refund.
  * warn → cancel offered; bad (refund) → only while the agent's refund did not land on-chain (tx missing).
  */
-export function decisionButtons(n: Pick<DecisionNotify, "pending" | "decision" | "tx">, lang: Lang, webAppUrl: string): Keyboard {
+export function decisionButtons(n: Pick<DecisionNotify, "pending" | "decision" | "tx" | "warning">, lang: Lang, webAppUrl: string): Keyboard {
   const tone = DECISION_COPY[n.decision]?.tone ?? "sky";
   const row: Button[] = [linkButton(T[lang].view, flightUrl(webAppUrl, n.pending))];
-  if (tone === "warn" || (tone === "bad" && !n.tx)) row.push(linkButton(T[lang].cancel, flightUrl(webAppUrl, n.pending, true)));
+  const returned = n.decision === "refund" && !!n.tx;
+  if (tone === "warn" || (tone === "bad" && !n.tx) || (!returned && (n.warning === "strong" || n.warning === "caution"))) row.push(linkButton(T[lang].cancel, flightUrl(webAppUrl, n.pending, true)));
   return keyboard([row]);
 }
 
@@ -126,11 +129,13 @@ const who = (recipient: string, label?: string | null) => (label ? `${escapeHtml
 
 export function formatDecision(n: DecisionNotify, lang: Lang, webAppUrl: string, nowTs = Math.floor(Date.now() / 1000)): Message {
   const c = DECISION_COPY[n.decision];
-  const lines = [`${SYMBOL[c?.tone ?? "sky"]} <b>${escapeHtml(c ? c[lang] : n.decision)}</b>`, `${money(n.amount, lang, n.symbol)} → ${who(n.recipient, n.label)}`];
+  const warned = n.warning === "strong" || n.warning === "caution" ? n.warning : null;
+  const lines = [`${warned === "strong" && c?.tone === "sky" ? SYMBOL.warn : SYMBOL[c?.tone ?? "sky"]} <b>${escapeHtml(c ? c[lang] : n.decision)}</b>`, `${money(n.amount, lang, n.symbol)} → ${who(n.recipient, n.label)}`];
   // the card headline is English; Polish chats get the hypothesis in Polish instead
-  const reason = n.dataComplete === false ? T[lang].noData : lang === "pl" && n.hypothesis && HYPOTHESIS_COPY[n.hypothesis] ? HYPOTHESIS_COPY[n.hypothesis].pl : n.headline;
+  const reason = n.dataComplete === false && warned !== "strong" ? T[lang].noData : lang === "pl" && n.hypothesis && HYPOTHESIS_COPY[n.hypothesis] ? HYPOTHESIS_COPY[n.hypothesis].pl : n.headline;
   if (reason) lines.push(escapeHtml(reason));
   const stillInAir = n.decision !== "refund" || !n.tx;
+  if (stillInAir && warned) lines.push(T[lang][warned]);
   if (stillInAir && n.releaseTs) lines.push(`${T[lang].left}: ${timeLeft(n.releaseTs - nowTs, lang)}`);
   return { text: lines.join("\n"), reply_markup: decisionButtons(n, lang, webAppUrl) };
 }

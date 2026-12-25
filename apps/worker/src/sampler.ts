@@ -30,7 +30,7 @@ export async function collectRecipients(n = 20): Promise<string[]> {
   const out: string[] = [];
   for (const s of pick) {
     try {
-      const tx = await dataConn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+      const tx = await dataConn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 1, commitment: "confirmed" });
       const r = cleanRecipient(tx);
       if (r) { out.push(r); db.prepare("INSERT OR IGNORE INTO sampler (recipient, seen_at) VALUES (?,?)").run(r, now()); }
     } catch { /* rate limits on public RPC: skip */ }

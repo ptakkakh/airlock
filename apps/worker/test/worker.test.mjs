@@ -456,3 +456,44 @@ test("GET /check: validates, ignores a contact for a business, limits new questi
   assert.equal(seen.length, 30);
   assert.equal((await API.createApp(base).request(`/check?recipient=${R}`)).status, 503);
 });
+
+test("a source with the whole history: the mandatory questions come first, and nothing the model does can spoil them", async () => {
+  const R = pk(), rows = [];
+  const friends = [pk(), pk(), pk()];
+  for (let d = 2; d < 420; d += 10) {
+    const f = friends[(d / 2) % 3 | 0];
+    rows.push([`p${d}`, d, f, R, 40], [`s${d}`, d - 1, R, pk(), 15]);
+    if (d % 40 === 2) rows.push([`b${d}`, d - 1.5, R, f, 10]);
+    if (d % 30 === 2) { const pool = pk(); rows.push([`x${d}`, d - 0.3, R, pool, 12], [`x${d}`, d - 0.3, pool, R, 12]); }
+  }
+  const lifeRows = rows.map(([tx, d, from, to, usd]) => ({ tx, ts: Math.round(NOW - d * 86400), kind: "transfer", from, to, mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", amount: usd, usd }));
+  const raw = lifeRows.map((r) => ({ tx_hash: r.tx, direction: r.to === R ? "in" : "out", token_address: "U", amount_raw: String(r.amount * 1e6), amount: String(r.amount), block_timestamp: iso(r.ts), from_address: r.from, to_address: r.to, symbol: "USDC", decimals: 6 }));
+  for (const r of lifeRows) for (const a of [r.from, r.to]) DB.ownerCache.put(a, a, true);
+  const world = { rows: { [R]: raw }, balances: { [R]: 900 }, rpcAgeDays: 400, canaryMissing: false };
+  const src = fakeSources(world), order = [];
+  const sources = {
+    ...src,
+    async life(ctx, tool, addr) { S.checkCgBudget(ctx); S.logCall(ctx, { url: "/fake/life", params: {}, ts: NOW, status: 200, ms: 1, sha256Body: "x", source: "coingecko", tool }); order.push(tool); const mine = addr === R; return { rows: mine ? lifeRows : [], transfers: mine ? raw : [], whole: true, since: 0 }; },
+    async transfers(ctx, tool, ...a) { order.push(tool); if (tool.startsWith("history")) { S.logCall(ctx, { url: "/fake/history", params: {}, ts: NOW, status: 500, ms: 1, sha256Body: "x", source: "coingecko", tool }); return null; } return src.transfers(ctx, tool, ...a); },
+  };
+  const plain = shared.evaluate((await I.investigate(subject(R), { mode: "full", llm: false, sources, now: NOW })).obs);
+  assert.equal(plain.decision, "shorten_floor", JSON.stringify([plain.warning, plain.s.conditions.filter((c) => !c.pass), plain.d.conditions.filter((c) => !c.pass)]));
+
+  const realFetch = globalThis.fetch;
+  let turn = 0;
+  const asked = [];
+  globalThis.fetch = async (_url, o) => {
+    asked.push(JSON.parse(o.body));
+    const calls = turn++ === 0 ? ["history", "history", "life"].map((name, i) => ({ id: `c${i}`, type: "function", function: { name, arguments: JSON.stringify(name === "history" ? { k: i } : {}) } })) : undefined;
+    return new Response(JSON.stringify({ choices: [{ finish_reason: calls ? "tool_calls" : "stop", message: { role: "assistant", content: calls ? null : "ordinary", tool_calls: calls } }] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    order.length = 0;
+    const inv = await I.investigate(subject(R), { mode: "full", llm: true, llmCfg: { apiKey: "k", model: "m", source: "server" }, sources, now: NOW });
+    assert.equal(inv.llmUsed, true);
+    assert.equal(order[0], "life", "the code reads the history before the model is asked");
+    assert.equal(order.filter((t) => t === "life").length, 1, "a question already answered is not paid for twice");
+    assert.match(asked[0].messages[1].content, /Already read by the code/);
+    assert.deepEqual(shared.evaluate(inv.obs).decision, plain.decision, "the model's failed extra call does not make the data incomplete");
+  } finally { globalThis.fetch = realFetch; }
+});

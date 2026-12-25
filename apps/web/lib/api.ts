@@ -1,4 +1,4 @@
-import type { Decision, Evidence, ExplanationCard, FlightDto, RadioLine, TokenInfo } from "@airlock/shared";
+import type { Decision, Evidence, ExplanationCard, FlightDto, RadioLine, TokenInfo, WarningLevel } from "@airlock/shared";
 import { WORKER_URL } from "./config";
 
 async function get<T>(path: string): Promise<T> {
@@ -27,7 +27,11 @@ export interface RadarSummary {
 
 
 /** `complete`: false = some data could not be read, so the answer says nothing about the recipient */
-export interface RecipientCheck { decision: Decision; complete: boolean; card: ExplanationCard }
+export interface RecipientCheck {
+  decision: Decision; complete: boolean; card: ExplanationCard;
+  /** missing from a worker released before warnings */
+  warning?: WarningLevel;
+}
 
 export interface AgentSettings {
   owner: string;

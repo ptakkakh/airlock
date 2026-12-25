@@ -741,3 +741,49 @@
 .check__advice { margin:6px 0 0; font-size:14px; line-height:1.45; color:var(--text-2); }
 .check > .note { margin:10px 0 0; }
 .check > .note + .report__line,.check__advice + .report__line { margin-top:12px; }
+
+/* recipients: whom you trust, whom you block, and what it means for a send */
+button.list-item { width:100%; border:0; font:inherit; cursor:pointer; }
+.person__text { display:grid; gap:3px; }
+.person__text strong { font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.person__text .muted { font-size:13px; }
+.person .chip { flex:none; }
+.people-group:first-child .section-title { margin-top:0; }
+.people-pick { max-height:292px; overflow-y:auto; border-block:1px solid var(--line) !important; }
+.field__title { font-size:14px; font-weight:680; color:var(--text-2); }
+.address-full { display:inline-flex; flex-wrap:wrap; gap:2px 9px; font-size:15px; line-height:1.6; font-weight:600; color:var(--text); overflow-wrap:normal; }
+.address-full mark { background:var(--return-tint); color:var(--return); }
+.address-status { display:flex; gap:10px; align-items:baseline; margin-top:4px; font-size:14px; line-height:1.45; color:var(--text-2); }
+.address-status .chip { flex:none; }
+.review__address { display:grid; gap:4px; margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+.review__address > span:first-child { font-size:14px; color:var(--text-3); }
+.lookalike,.trust-ask { display:grid; gap:12px; padding:16px; border-radius:16px; }
+.lookalike { background:var(--return-tint); border:1px solid color-mix(in srgb, var(--return) 40%, transparent); }
+.lookalike > strong { font-size:17px; color:var(--return); }
+.lookalike p,.trust-ask p { margin:0; font-size:14px; line-height:1.45; color:var(--text); }
+.lookalike mark { background:var(--return); color:var(--bg); }
+.lookalike__ack { display:flex; gap:10px; align-items:flex-start; font-size:14px; line-height:1.4; cursor:pointer; }
+.lookalike__ack input { flex:none; width:20px; height:20px; margin:0; accent-color:var(--return); }
+.trust-ask { background:var(--surface-2); }
+.goes-now { padding:16px 0 0; border-top:1px solid var(--line); }
+.goes-now p { margin:6px 0 10px; font-size:14px; line-height:1.45; color:var(--text-2); }
+.after-transfer { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-top:18px; padding-top:16px; border-top:1px solid var(--line); font-size:14px; line-height:1.4; color:var(--text-2); }
+.after-transfer .btn { flex:none; }
+.transfer-overview .trust-ask { margin-top:18px; }
+.instant-limit { margin-top:30px; padding-top:22px; border-top:1px solid var(--line); }
+.instant-limit h2 { margin:0; font-size:21px; }
+.instant-limit p { margin:8px 0 0; font-size:14px; line-height:1.45; color:var(--text-2); }
+.instant-limit .asset-tabs button { padding:0 16px; }
+.instant-limit .instant-limit__where { margin-top:16px; color:var(--text-3); font-size:13px; }
+.person-sheet { display:grid; gap:12px; }
+.person-sheet__name { width:100%; padding:4px 0; border:0; border-bottom:1px solid transparent; background:none; color:var(--text); font:730 27px/1.15 var(--font-display); letter-spacing:-.02em; outline:none; }
+.person-sheet__name::placeholder { color:var(--text-3); }
+.person-sheet__name:hover { border-color:var(--line-strong); }
+.person-sheet__name:focus { border-color:var(--action); }
+.person-sheet__links { gap:18px; }
+.person-sheet__links > * { padding:0; border:0; background:none; font:inherit; font-size:14px; font-weight:650; color:var(--action); cursor:pointer; }
+.person-sheet .kv { padding:14px 0; border-block:1px solid var(--line); }
+.person-sheet__meaning { margin:0; font-size:14px; line-height:1.5; color:var(--text-2); }
+.person-sheet__actions { display:flex; flex-wrap:wrap; gap:10px; }
+.person-sheet__actions .btn { flex:1 1 auto; }
+.person-sheet__check { display:grid; justify-items:start; gap:8px; }

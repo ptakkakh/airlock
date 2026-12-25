@@ -15,7 +15,7 @@ const STEPS: { target: string; title: Key; body: Key }[] = [
   { target: "send", title: "tourSendT", body: "tourSendB" },
   { target: "activity", title: "tourActivityT", body: "tourActivityB" },
   { target: "policy", title: "tourPolicyT", body: "tourPolicyB" },
-  { target: "radar", title: "tourRadarT", body: "tourRadarB" },
+  { target: "people", title: "tourPeopleT", body: "tourPeopleB" },
 ];
 
 export const TOUR_EVENT = "airlock:tour";

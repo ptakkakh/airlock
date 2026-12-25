@@ -8,6 +8,7 @@ import { Check, Clock, Close, Return } from "./icons";
 import { short } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { solscanTx } from "@/lib/config";
+import { useRecipients } from "@/lib/recipients";
 
 export function toneOf(f: FlightDto): "sky" | "good" | "warn" | "bad" {
   if (f.status === "landed") return "good";
@@ -31,7 +32,7 @@ const statusIcons = {
 
 export function FlightItem({ f }: { f: FlightDto }) {
   const { token, clock } = useT();
-  const label = f.label?.trim();
+  const label = useRecipients().find(f.recipient)?.name || f.label?.trim();
   const StatusIcon = statusIcons[f.status];
   const tone = toneOf(f);
   const av = f.status === "landed" ? "avatar--landed" : f.status === "in_air" ? (tone === "warn" ? "avatar--warn" : "") : "avatar--returned";
@@ -65,11 +66,15 @@ export function FlightItem({ f }: { f: FlightDto }) {
 export function WalletTransferItem({ w }: { w: import("@/lib/chain").WalletTransfer }) {
   const { lang, token, clock } = useT();
   const pl = lang === "pl";
+  const { t } = useT();
+  const list = useRecipients();
   const incoming = w.amount > 0;
+  const name = !incoming && w.counterparty ? list.find(w.counterparty)?.name : "";
+  const instant = list.book.instant.some((s) => s.sig === w.sig);
   const title = w.airlock
     ? (incoming ? (pl ? "Z Airlock" : "From Airlock") : (pl ? "Do Airlock" : "Into Airlock"))
     : w.counterparty
-    ? `${incoming ? (pl ? "Od " : "From ") : (pl ? "Do " : "To ")}${short(w.counterparty)}`
+    ? `${incoming ? (pl ? "Od " : "From ") : (pl ? "Do " : "To ")}${name || short(w.counterparty)}`
     : incoming ? (pl ? `Otrzymane ${w.symbol}` : `Received ${w.symbol}`) : (pl ? `Wysłane ${w.symbol}` : `Sent ${w.symbol}`);
   return (
     <a href={solscanTx(w.sig)} target="_blank" rel="noreferrer" className="list-item wallet-item" style={{ display: "block" }}>
@@ -82,7 +87,7 @@ export function WalletTransferItem({ w }: { w: import("@/lib/chain").WalletTrans
           </div>
           <div className="row between" style={{ marginTop: 3 }}>
             <span className="muted num" style={{ fontSize: 13 }}>{w.ts ? clock(w.ts) : ""}</span>
-            <span className="chip chip--plain">{w.airlock ? (pl ? "Między Twoimi kontami" : "Between your accounts") : incoming ? (pl ? "Wpłata do portfela" : "Received in wallet") : (pl ? "Z portfela, bez ochrony" : "From wallet, unprotected")}</span>
+            <span className={`chip ${instant ? "chip--good" : "chip--plain"}`}>{w.airlock ? (pl ? "Między Twoimi kontami" : "Between your accounts") : incoming ? (pl ? "Wpłata do portfela" : "Received in wallet") : instant ? t("instantChip") : (pl ? "Z portfela, bez ochrony" : "From wallet, unprotected")}</span>
           </div>
         </div>
       </div>

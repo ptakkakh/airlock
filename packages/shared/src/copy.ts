@@ -85,5 +85,10 @@ export const HYPOTHESIS_COPY: Record<Hypothesis, { en: string; pl: string }> = {
   H6_aggregating_mule: { en: "Collects strangers' money for one hub", pl: "Zbiera pieniądze obcych do jednego huba" },
   H7_old_address_new_rhythm: { en: "Old address, sudden new behaviour", pl: "Stary adres, nagła zmiana zachowania" },
   H8_not_this_contact: { en: "Not linked to your contact's known address", pl: "Brak związku ze znanym adresem kontaktu" },
+  H9_takes_everything: { en: "Emptied several people's wallets", pl: "Zabierał ludziom wszystkie tokeny naraz" },
+  H10_imitator: { en: "Sends crumbs to strangers to pass for someone else", pl: "Rozsyła grosze, żeby udawać cudzy adres" },
+  H11_collects_from_strangers: { en: "Collects from strangers and never pays back", pl: "Zbiera pieniądze od obcych i nic nie oddaje" },
+  H12_no_ordinary_life: { en: "Doesn't look like an ordinary person's wallet", pl: "Nie wygląda na portfel zwykłej osoby" },
+  H13_large_service: { en: "Looks like an exchange or a large service", pl: "Wygląda na giełdę lub dużą usługę" },
   unknown: { en: "Not enough signal yet", pl: "Za mało sygnałów" },
 };

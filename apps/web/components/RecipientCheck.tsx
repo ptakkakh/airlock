@@ -35,15 +35,22 @@ const ADVICE: Record<Decision, Key> = {
   refund: "checkWarning", refund_pending: "checkWarning",
 };
 
+/** What was seen on the address counts even when something else could not be read. */
+const adviceFor = ({ warning, complete, decision }: RecipientCheck): Key =>
+  warning === "strong" ? "checkWarning" : warning === "caution" ? "checkCaution" : complete ? ADVICE[decision] : "checkIncomplete";
+
+/** Strong warning signs: even a trusted recipient waits then. */
+export const isWarning = (s: CheckState) => s.status === "done" && adviceFor(s.result) === "checkWarning";
+
 /** The agent's answer on the review step. It informs; signing stays the sender's decision. */
 export function RecipientCheckCard({ state }: { state: CheckState }) {
   const { t, lang } = useT();
   if (state.status !== "done")
     return <div className="card check" role="status"><strong>{t("checkTitle")}</strong><p className="check__advice">{t(state.status === "checking" ? "checking" : "checkUnavailable")}</p></div>;
   const { decision, complete, card } = state.result;
-  const advice = complete ? ADVICE[decision] : "checkIncomplete";
+  const advice = adviceFor(state.result);
   // "Full protection time · Brand-new address": before the send only the second half says something about the recipient
-  const finding = complete ? reportTitle(card.headline, decision, lang).split(" · ").slice(1).join(" · ") : "";
+  const finding = complete || advice === "checkWarning" ? reportTitle(card.headline, decision, lang).split(" · ").slice(1).join(" · ") : "";
   return (
     <div className="card check" role="status">
       <strong>{t("checkTitle")}{finding && `: ${finding}`}</strong>
@@ -51,7 +58,7 @@ export function RecipientCheckCard({ state }: { state: CheckState }) {
       {card.lines.map((l, i) => (
         <div key={i} className="report__line">
           <span className={`report__tick ${l.pass ? "ok" : "no"}`}>{l.pass ? <Check size={13} /> : "–"}</span>
-          <div>{tidyNumbers(conditionText(l.text, lang) ?? t(l.pass ? "checkPassed" : "checkFailed"))}</div>
+          <div>{tidyNumbers(conditionText(l.text, lang, l.pass) ?? t(l.pass ? "checkPassed" : "checkFailed"))}</div>
         </div>
       ))}
       {card.sources.heliusCalls

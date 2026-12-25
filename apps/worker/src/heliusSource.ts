@@ -2,7 +2,7 @@
 // (getTransfersByAddress, searchAssets, getAssetBatch) instead of CoinGecko. Needs only DATA_RPC_URL.
 // Counterparties come back as wallet owners, SOL included, and history reaches back to the first transfer.
 
-import { sha256Hex, DAY, type CgTransferRow } from "@airlock/shared";
+import { sha256Hex, DAY, type CgTransferRow, type LifeRow } from "@airlock/shared";
 import { DATA_RPC_URL } from "./env.js";
 import { checkCgBudget, freshCanary, logCall, now, rpcAge, toTransfers, type Ctx } from "./sources.js";
 import { fetchMs, fetchT, pause, runNow } from "./runtime.js";
@@ -87,6 +87,41 @@ async function firstTransfer(ctx: Ctx, tool: string, addr: string): Promise<CgTr
   return r ? (r.data ?? []).flatMap(toRow(addr)).slice(0, 1) : null;
 }
 
+/**
+ * The life of an address: its newest transfers and, when there are more, its oldest ones. Dust, tokens without a price
+ * and newly minted tokens stay in, because that is where the warning signs are.
+ */
+async function life(ctx: Ctx, tool: string, addr: string, pages: number, oldest: boolean): Promise<{ rows: LifeRow[]; transfers: CgTransferRow[]; whole: boolean; since: number } | null> {
+  const raw: Row[] = [];
+  let token: string | undefined, whole = false;
+  const page = (sortOrder: "asc" | "desc", p: number) => call<{ data: Row[]; paginationToken?: string | null }>(ctx, tool, "getTransfersByAddress",
+    [addr, { direction: "any", limit: PAGE, sortOrder, commitment: "confirmed", filters: { blockTime: { lte: runNow() } }, ...(token ? { paginationToken: token } : {}) }], { address: addr, sortOrder, limit: PAGE, page: p });
+  for (let p = 0; p < pages && !whole; p++) {
+    const r = await page("desc", p);
+    if (!r) return null;
+    raw.push(...(r.data ?? []));
+    token = r.paginationToken ?? undefined;
+    whole = !token || (r.data ?? []).length < PAGE;
+  }
+  // from here on nothing is missing up to now; between the oldest page and this moment there may be a gap
+  const since = whole ? 0 : Math.min(...raw.map((x) => x.blockTime ?? Infinity)) + 1;
+  if (!whole && oldest) {
+    token = undefined;
+    const r = await page("asc", 0);
+    if (!r) return null;
+    whole = (r.data ?? []).some((x) => (x.blockTime ?? 0) >= since);
+    raw.push(...(r.data ?? []));
+  }
+  const mints = raw.map((r) => (r.mint === NATIVE ? WSOL : r.mint));
+  const px = await assetInfo(ctx, mints);
+  const rows = raw.filter((r) => r.blockTime).map((r): LifeRow => {
+    const mint = r.mint === NATIVE ? WSOL : r.mint, amount = Number(r.uiAmount ?? Number(r.amount) / 10 ** r.decimals);
+    const price = SYMBOLS[mint] && SYMBOLS[mint] !== "SOL" ? 1 : px.get(mint)?.priceUsd ?? 0;
+    return { tx: r.signature, ts: r.blockTime!, kind: r.type, from: r.fromUserAccount, to: r.toUserAccount, mint, amount, usd: amount * price };
+  });
+  return { rows, transfers: raw.flatMap(toRow(addr)), whole, since: whole ? 0 : since };
+}
+
 async function balances(ctx: Ctx, addr: string) {
   const r = await call<{ items?: any[]; nativeBalance?: { total_price?: number } }>(ctx, "balances", "searchAssets",
     { ownerAddress: addr, tokenType: "fungible", limit: 1000, displayOptions: { showNativeBalance: true } }, { address: addr });
@@ -128,7 +163,7 @@ export const heliusSources: SourcesApi = {
   id: "helius", label: "Helius",
   historyStart: 1584316800, // Solana's first block, 16 March 2020
   budgetFactor: PAGE_RATIO,
-  transfers, firstTransfer, balances, trades, rpcAge, freshCanary,
+  transfers, firstTransfer, life, balances, trades, rpcAge, freshCanary,
   async normalise(ctx, subject, rows) {
     const px: Record<string, number> = {};
     try {

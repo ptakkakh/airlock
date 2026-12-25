@@ -4,7 +4,7 @@
 import { kv, now } from "./db.js";
 import { DATA_LABEL } from "./env.js";
 
-export type Part = "chain" | "crank" | "data";
+export type Part = "chain" | "crank" | "data" | "model";
 interface Mark { ok: number | null; bad: number | null; n: number; why: string | null }
 
 /** A loop runs every minute (or more often); this long without a success means it is broken, not unlucky. */
@@ -33,18 +33,20 @@ function since(t: number): number {
   return t;
 }
 
-export interface Health { ok: boolean; problems: string[]; lastChainCheck: number | null; lastCrank: number | null }
+/** `notes`: worth knowing, but every transfer is still judged by the same rules, so it raises no alarm */
+export interface Health { ok: boolean; problems: string[]; notes: string[]; lastChainCheck: number | null; lastCrank: number | null }
 
 export function health(t = now()): Health {
   const start = since(t);
-  const chain = read("chain"), crank = read("crank"), cg = read("data");
-  const problems: string[] = [];
+  const chain = read("chain"), crank = read("crank"), cg = read("data"), model = read("model");
+  const problems: string[] = [], notes: string[] = [];
   for (const [name, m] of [["reading transfers from Solana", chain], ["delivering due transfers", crank]] as const) {
     const quiet = t - (m.ok ?? start);
     if (quiet > SILENT_SECS) problems.push(`${name}: no success for ${Math.round(quiet / 60)} min${m.why ? ` (${m.why})` : ""}`);
   }
   if (cg.n >= CG_FAILS && cg.bad !== null && t - cg.bad < CG_MEMORY_SECS) problems.push(`${DATA_LABEL}: incomplete data in the last ${cg.n} checks`);
-  return { ok: problems.length === 0, problems, lastChainCheck: chain.ok, lastCrank: crank.ok };
+  if (model.n >= CG_FAILS && model.bad !== null && t - model.bad < CG_MEMORY_SECS) notes.push(`the language model did not answer in the last ${model.n} checks; the fixed plan ran alone${model.why ? ` (${model.why})` : ""}`);
+  return { ok: problems.length === 0, problems, notes, lastChainCheck: chain.ok, lastCrank: crank.ok };
 }
 
 /**

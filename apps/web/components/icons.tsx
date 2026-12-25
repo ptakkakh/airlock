@@ -37,6 +37,9 @@ export const Hangar = ({ size = 22, ...p }: P) => (
 export const Radar = ({ size = 22, ...p }: P) => (
   <svg {...base(size)} {...p}><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><path d="M12 12 19 6" /><circle cx="16" cy="9" r="1" fill="currentColor" /></svg>
 );
+export const People = ({ size = 22, ...p }: P) => (
+  <svg {...base(size)} {...p}><circle cx="9" cy="8.5" r="3.5" /><path d="M3 19.5c.5-3.3 2.9-5 6-5s5.5 1.7 6 5M16 5.3a3.3 3.3 0 0 1 0 6.4M18 14.9c1.7.7 2.7 2.2 3 4.6" /></svg>
+);
 export const Gear = ({ size = 22, ...p }: P) => (
   <svg {...base(size)} {...p}><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
 );

@@ -32,15 +32,20 @@ export function buildCard(g: GateResult, calls: CallLog[], label?: string | null
 
   const useR1 = g.decision === "refund" || g.decision === "refund_pending";
   const useS = g.decision === "shorten_floor" || g.decision === "half";
+  const against = g.warning.level === "none" ? [] : [...g.warning.signs].sort((a, b) => b.points - a.points);
   const conds = !g.d.pass ? g.d.conditions : useR1 ? g.r1.conditions : useS ? g.s.conditions : [...g.s.conditions.filter((c) => !c.pass).slice(0, 3), ...g.d.conditions.filter((c) => !c.pass)];
 
-  const lines = (conds.length ? conds : g.s.conditions).map((c) => line(c, ms, details[c.id] ?? ""));
+  const rules = (conds.length ? conds : g.s.conditions).map((c) => line(c, ms, details[c.id] ?? ""));
+  // what the warning rests on comes first, together with what speaks for the address
+  const lines = [...against.map((s) => ({ pass: s.points < 0, text: `${s.label} — ${s.detail}`, txHashes: s.txHashes })), ...rules];
   const passCount = conds.filter((c) => c.pass).length;
   const rule = useR1 ? `R1 ${passCount}/${conds.length}` : useS ? `S ${passCount}/${conds.length}` : g.d.pass ? "default: max" : "D: incomplete data";
 
   const advice =
     g.decision === "refund" ? "Call the person by voice before sending again."
       : g.decision === "refund_pending" ? "Strong warning signs. You can turn this send back now — one tap."
+      : g.warning.level === "strong" ? "This address behaves like the ones used in scams. Don't let it through unless you know the owner and have checked the address with them by voice."
+      : g.warning.level === "caution" ? "Nothing here shows an ordinary person. Check the address with the owner by voice before you let the money go."
       : g.decision === "extend_max" ? "Data is incomplete, so the tower holds for the full flight. Nothing is lost."
       : g.decision === "max" ? "No evidence to shorten. If you didn't expect this recipient, call them by voice."
       : "Ordinary history. Landing early.";

@@ -1,5 +1,7 @@
 // Domain types shared by worker, web, bot and CLI.
 
+import type { Facts } from "./facts.js";
+
 /** A transfer row from CoinGecko `/onchain/networks/solana/wallets/{addr}/transfers`. */
 export interface CgTransferRow {
   block_number?: number;
@@ -52,6 +54,48 @@ export interface ContactCheck {
   txHashes: string[];
 }
 
+/** One row of an address's life. `usd` = 0 when the token has no price. */
+export interface LifeRow { tx: string; ts: number; kind: string; from: string | null; to: string | null; mint: string; amount: number; usd: number }
+
+/** The address that received most of the recipient's outgoing money. */
+export interface ExitFacts { address: string; valueUsd: number | null; /** estimated from its newest transfers */ senders7d: number | null; exchange: boolean }
+
+/** What the whole known life of an address looks like: its newest and its oldest transfers. */
+export interface LifeStats {
+  rows: number;
+  /** the rows are the complete history */
+  whole: boolean;
+  firstTs: number | null; lastTs: number | null;
+  /** incoming and outgoing transfers worth at least PAYMENT_USD, swaps left out */
+  payments: number; payouts: number;
+  /** different people who paid; those who paid on one day only; those the address ever paid back */
+  payers: number; oncePayers: number; paidBack: number;
+  receivers: number;
+  usdIn: number; usdOut: number;
+  /** share of the money received that left again within a day */
+  gone24h: number;
+  topTarget: string | null; topShare: number;
+  /** `swaps`: transactions that both gave and took; `txCount`: all transactions with a transfer */
+  tokens: number; swaps: number; txCount: number;
+  /** people who handed over three or more different tokens in one transaction and got nothing */
+  robbed: number;
+  dustOut: number; dustTo: string[];
+  minted: number;
+  exit: ExitFacts | null;
+  /** an address with the same first and last characters that someone it sent dust to really deals with */
+  imitates: string | null;
+  txs: { robbed: string[]; dust: string[]; payments: string[]; payouts: string[] };
+  /** the same life as plain numbers, see facts.ts */
+  facts: Facts;
+}
+
+/** One thing the life of an address shows. Positive points speak against it, negative ones for an ordinary person. */
+export interface Sign { id: string; label: string; detail: string; points: number; txHashes: string[] }
+
+/** `caution`: nothing shows an ordinary person. `strong`: the address behaves like the ones used in scams. */
+export type WarningLevel = "none" | "caution" | "strong";
+export interface Warning { level: WarningLevel; points: number; signs: Sign[] }
+
 /** Everything the deterministic gates need. Produced by the investigator from raw CG + RPC data. */
 export interface Observation {
   recipient: string;
@@ -74,6 +118,8 @@ export interface Observation {
   cgHistoryStart: number;
   hubs: HubFacts[];
   contact: ContactCheck | null;
+  /** absent when the data source cannot read a whole history */
+  life?: LifeStats | null;
   /** data completeness inputs for gate D */
   completeness: {
     allCallsOk: boolean;
@@ -116,6 +162,7 @@ export interface GateResult {
   d: { pass: boolean; conditions: Condition[] };
   s: { pass: boolean; conditions: Condition[] };
   r1: { pass: boolean; passesInARow: number; conditions: Condition[] };
+  warning: Warning;
   metrics: Metric[];
 }
 
@@ -128,6 +175,11 @@ export type Hypothesis =
   | "H6_aggregating_mule"
   | "H7_old_address_new_rhythm"
   | "H8_not_this_contact"
+  | "H9_takes_everything"
+  | "H10_imitator"
+  | "H11_collects_from_strangers"
+  | "H12_no_ordinary_life"
+  | "H13_large_service"
   | "unknown";
 
 export interface CallLog {
@@ -151,6 +203,8 @@ export interface Evidence {
   calls: CallLog[];
   owner_map: Record<string, string>;
   hypothesis: Hypothesis;
+  /** absent in evidence made before the agent read the whole life of an address */
+  warning?: Warning;
   card: ExplanationCard;
   model: string;
   prompt_version: string;

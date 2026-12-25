@@ -36,6 +36,7 @@ A normal crypto transfer is final the moment you sign it. Airlock adds the pause
 
 - **Your wallet stays yours.** You keep using Phantom. Airlock protects the transfers you start in Airlock, and nothing else.
 - **You see the check before you sign,** and the reasons behind every decision after.
+- **You decide whom to trust.** Everyone you send to lands on your recipients list. Trust an address once a transfer has arrived there and later sends go straight away, up to a daily limit you choose. Block one and Airlock won't send to it. An address that imitates one you know stops you before you sign.
 - **The agent cannot take the money.** The program lets it change the delivery time within your limits or return the money to you. It has no way to send it anywhere else.
 
 > [!WARNING]
@@ -129,7 +130,7 @@ The recipient's wallet history decides every wait and every refund. The agent ca
 | **Reads** | Transfers, balances and prices from indexed Solana data | Transfers, balances, trades and prices from the on-chain API |
 | **Worthless-token spam** | Transfers under $0.50 are ignored | Not filtered: spam can make a wallet look more ordinary than it is |
 
-With `DATA_SOURCE` empty, the agent uses CoinGecko when its key is set and Helius otherwise. The hosted preview uses CoinGecko.
+With `DATA_SOURCE` empty, the agent uses CoinGecko when its key is set and Helius otherwise. The hosted preview uses Helius.
 
 Whatever the source, a check has a fixed budget of calls (20 CoinGecko-sized calls per send, 6 for an hourly re-check). Solana RPC maps token accounts to owners, checks that the history is not behind the chain, and bounds an address's age. **RPC can veto an action, never trigger one.**
 
@@ -157,10 +158,11 @@ SOL (as wrapped SOL) and classic SPL token mints are accepted; Token-2022 mints 
 
 ## How the agent decides
 
-The LLM runs the investigation: which history to read, how deep, whether to follow the money to a second hop. Code runs a mandatory minimum set of calls and enforces the budget. **The decision itself is computed by deterministic, published rules in [`packages/shared/src/gates.ts`](packages/shared/src/gates.ts). No model can bypass them.**
+The LLM runs the investigation: which history to read, how deep, whether to follow the money to a second hop. Code runs a mandatory minimum set of calls and enforces the budget; with Helius that set runs first, so a failed extra call by the model cannot make the data incomplete. **The decision itself is computed by deterministic, published rules in [`packages/shared/src/gates.ts`](packages/shared/src/gates.ts). No model can bypass them.**
 
 - **Gate D, complete data.** All calls succeeded, pagination finished, history not behind the chain, balances fresh. Otherwise: no shortening, no refund, and an earlier shortening goes back to the maximum.
-- **Gate S, arrive at the floor.** At least 90 days old, ordinary behaviour (outflows to several addresses with a balance kept, returning payers, or activity on several days), no burst of first-time payers in 7 days, no sudden change of rhythm.
+- **Gate S, arrive at the floor.** At least 90 days old, ordinary behaviour (outflows to several addresses with a balance kept, returning payers, or activity on several days), no burst of first-time payers in 7 days, no sudden change of rhythm. When the whole history can be read (Helius), it must also clearly speak for an ordinary person who used the address in the last 90 days.
+- **Warnings.** The whole life of the address is judged ([`signs.ts`](packages/shared/src/signs.ts)). Harm already done counts directly and nothing cancels it out: people robbed of several tokens at once, dust sent to strangers, a copied address. The rest is weighed by a small set of decision trees learned from 1,623 real addresses ([`model.ts`](packages/shared/src/model.ts)): who pays it and how often, who gets paid back, how long money stays, how the wallet is used. In tests on reported scammers it had never seen, it warned about 9 in 10. It is wrong about ordinary people too, most often about those who never trade tokens. A caution or a strong warning is shown before signing and in the notification. It rules out an early arrival, and it never returns money by itself. A wallet with no history gets no warning, only the full wait.
 - **Gate R1, automatic return.** All of these, in two evaluations at least 10 minutes apart: declared a person (also enforced on-chain); under 14 days old; at least 5 distinct payers in 24 h, 80% of them first-time; at least 90% of each inflow swept out with a median under 30 minutes; balance under $20; sweeps to at most 2 addresses, none exchange-sized; the destination forwards the money too or is fed by other fresh addresses.
 - **Missing or stale data never shortens and never refunds.** It means the maximum wait.
 
@@ -232,6 +234,7 @@ See [`.env.example`](.env.example). The important ones:
 
 - A fresh address used once and silent until release is invisible to data. Only time (the maximum wait), contact continuity and one-tap cancel protect.
 - Scams paid into an exchange deposit address are recognised as an exchange account and never auto-refunded.
+- A send to an address you trust is a plain wallet transfer: it can't be cancelled. The recipients list is stored only in your browser.
 - No Token-2022 tokens and no NFTs. While a send waits, its value in dollars moves with the token's price (except for dollar coins).
 - Thresholds are starting values, not calibrated on labelled fraud data. The rules are public, so a careful scammer can avoid an automatic return (keep a balance, sweep slowly). The hold, the explanation and cancel remain.
 - No labels such as "scam" are ever written on-chain, only a decision and an evidence hash.
@@ -265,4 +268,4 @@ Before real money:
 
 ## License
 
-[MIT](LICENSE). Data in the hosted preview: [Powered by CoinGecko API](https://www.coingecko.com/en/api/?utm_source=airlock&utm_medium=referral). Airlock is not affiliated with CoinGecko.
+[MIT](LICENSE). Data in the test results and recorded examples: [Powered by CoinGecko API](https://www.coingecko.com/en/api/?utm_source=airlock&utm_medium=referral). Airlock is not affiliated with CoinGecko.

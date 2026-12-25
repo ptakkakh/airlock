@@ -209,7 +209,7 @@ export async function freshCanary(ctx: Ctx, addr: string, cgTxs: Set<string>): P
     if (s.err || !s.blockTime || runNow() - s.blockTime < T.canaryLagSecs || runNow() - s.blockTime > 7 * 86400) continue;
     if (cgTxs.has(s.signature)) continue;
     // only count transactions that actually moved this account's token balance (ATA creation etc. are not transfers)
-    const tx = await rpc(ctx, "fresh_canary", "getParsedTransaction", () => dataConn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }));
+    const tx = await rpc(ctx, "fresh_canary", "getParsedTransaction", () => dataConn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 1, commitment: "confirmed" }));
     const keys = tx?.transaction.message.accountKeys.map((k) => k.pubkey.toBase58()) ?? [];
     const idx = keys.indexOf(usdcAta.toBase58());
     const pre = tx?.meta?.preTokenBalances?.find((b) => b.accountIndex === idx)?.uiTokenAmount.amount ?? "0";

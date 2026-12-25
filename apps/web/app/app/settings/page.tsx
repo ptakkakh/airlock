@@ -2,6 +2,7 @@
 
 import { sound } from "@/lib/sound";
 import { Reveal } from "@/components/Motion";
+import Link from "next/link";
 import { useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
@@ -98,6 +99,7 @@ function Inner() {
         )}
       </div>
       <Reveal>{msg && <div className="note">{t(msg)}</div>}</Reveal>
+      <Link className="story-link" href="/app/radar">{t("radar")} →</Link>
     </div>
   );
 }
